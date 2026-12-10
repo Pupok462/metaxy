@@ -283,6 +283,7 @@ struct MeetingRecordingControls: View {
                 open(.recordingRetention)
             }
             SettingsRow(title: "Голосовое или видео…", icon: "square.and.arrow.down") { FileDropController.shared.chooseFile(hq: hq) { open(FileDropController.shared.kind == .video ? .videoFile : .voiceFile) } }
+            SettingsRow(title: "Разбор звонков", icon: "clock.arrow.circlepath") { open(.coaching) }
             SettingsRow(title: "Открыть папку записей", icon: "folder") { settings.openFolder() }
             if let job = hq.latest, hq.canProcess(job.id) || hq.canRetry(job.id) || hq.canReprocess(job.id) {
                 HStack {

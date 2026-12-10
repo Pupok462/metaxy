@@ -9,10 +9,10 @@ installation on a clean Mac or experimental native-driver acceptance.
 
 ## Verification snapshot — 2026-12-11
 
-Build 124 passed the local source checks, 11,956 native self-checks and 196 Python
+Build 125 passed the local source checks, 11,956 native self-checks and 196 Python
 tests (one skipped), including capture-gap and eight-minute clock-drift regressions. Its
-model-free app/runtime/driver package passed expanded-package verification. The
-previous build 122 [GitHub macOS CI run](https://github.com/Pupok462/metaxy/actions/runs/48592689504)
+model-free app/runtime/driver package is checked before publication. The
+previous build 124 [GitHub macOS CI run](https://github.com/Pupok462/metaxy/actions/runs/48606954211)
 also passed, including package/source verification; its development environment
 skipped nine Python tests. The local model-free package was separately verified
 with portable service Python and the default virtual microphone.
@@ -38,6 +38,11 @@ track contains audio; the incoming track is silent in this solo call. Provider
 audio returned during the initial translation phase; most of the repeat used the
 original outgoing route. Remote-party audibility, intelligible translated speech
 and a complete live first-use pass remain unverified.
+
+Native UI checks also confirmed microphone dictation to the clipboard, manual
+paste into a text editor, and access to saved call reviews from recording
+settings. A previous call can be selected and navigation returns correctly.
+Automatic dictation insertion and its global shortcut remain separate checks.
 
 ## Verify a source release
 

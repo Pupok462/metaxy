@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.7 (125) — 2026-12-11
+
+- Open saved call reviews directly from recording settings, so past reviews remain reachable after the completion notification closes.
+
 ## 0.14.7 (124) — 2026-12-11
 
 - Preserve separate capture spans when a callback gap interrupts a partial audio packet. Emit the short tail with its measured timestamp instead of merging it into the next span and losing both clocks.
