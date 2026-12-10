@@ -9,6 +9,29 @@ installation on a clean Mac or experimental native-driver acceptance.
 
 ## Verification snapshot — 2026-12-11
 
+Build 128 combines the file-processing fixes from 127, the current Orbiz/caption
+material and white English captures, the faster 16-second guided tour, and the
+experimental native driver's consumed WriteMix buffer correction. The standard
+installer continues to use the BlackHole-derived driver. The native correction
+has offline regression coverage; its long hardware acceptance remains pending.
+
+The [release workflow](../.github/workflows/ci.yml) runs `make verify`, `make build`
+and `make test` on macOS, prepares the pinned model-free Python runtime, verifies
+the app/driver package and corresponding sources, and runs the experimental
+driver's release, address/undefined and thread-sanitizer suites. Successful runs
+retain the exact development app, package, matching sources and native test
+reports as GitHub Actions artifacts for 14 days. These are ad-hoc development
+artifacts, not a signed/notarized public binary release.
+
+Build 127 passed 11,960 native self-checks and 200 Python tests (one skipped)
+locally. Its native file checks covered rerunning a completed job with changed
+options, soft and burned subtitles, and an Apple-voice dub of a short synthetic
+video. Translation now checks source-fragment coverage and no longer asks the
+model to shorten text for subtitle timing. This does not establish translation
+quality for every model or long-file/provider acceptance.
+
+### Earlier call and installation checks
+
 Build 125 passed the local source checks, 11,956 native self-checks and 196 Python
 tests (one skipped), including capture-gap and eight-minute clock-drift regressions. Its
 model-free app/runtime/driver package was verified locally. Build 125 also

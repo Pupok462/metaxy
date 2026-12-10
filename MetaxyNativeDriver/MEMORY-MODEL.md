@@ -59,3 +59,15 @@ allocation, CF, logging, I/O or lock occurs in RT. CF dictionaries/arrays used b
 ownership. The HAL custom-property declarations identify the plist for marshaling.
 TU18 verifies concurrency, bounded size, idle controls and ownership; TU18 also
 executes enabled transport recording under the RT interposer.
+
+## Returning consumed HAL storage (2026-12-11)
+
+The WriteMix source is not retained: each stereo payload is copied into atomic
+owned slots before return. Only after this copy completes is the mutable in-place
+HAL source extent zeroed. This prevents our consumed mix from remaining in reused
+HAL storage. It does not erase any owned transport slot, serialize readers,
+perform custom mixing, or change absolute sample/epoch validation. The memset is
+bounded by the existing 4096-frame limit, uses no allocation/lock/reclamation,
+and is included in callback timing and RT-interposer tests. A missing clock
+snapshot publishes nothing and clears a valid supplied output extent. HAL must
+not concurrently use callback-owned in-place storage while the operation runs.

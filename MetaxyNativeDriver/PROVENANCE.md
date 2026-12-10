@@ -58,3 +58,9 @@ reports and private process/account observations remain outside this source tree
 No execution dependency on a task result directory is required. Integrating QA
 changes the all-input source identity; regenerate bindings from the resulting
 final build and retain prior evidence under its original identities.
+
+2026-12-11: consumed WriteMix clearing and fake-host partial-refill regression
+were written from the local Apple SDK's in-place IO contract and our retained
+synthetic native failure evidence. Web search returned snippets from BlackHole,
+Background Music and other drivers during diagnosis; no third-party source,
+tests or build scripts were imported. No formal clean-room claim is made.

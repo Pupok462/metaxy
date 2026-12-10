@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased — documentation
+## 0.14.7 (128) — 2026-12-11
 
-- Show captions only on white in both READMEs and shorten the Orbiz guided tour from 32 to 16 seconds.
-- Run the public install command through Bash explicitly, so it also works from zsh and fish. Application build 125 is unchanged.
+- Combine the file-processing fixes from 127 with the current Orbiz/captions design, white README captures and the faster 16-second guided tour.
+- Include the experimental native driver's consumed WriteMix buffer fix and regression coverage. Its long native acceptance remains pending; the default installer still uses the BlackHole-derived driver.
+- Remove eight unused, superseded presentation images and their publication exceptions; preserve the inline demo and English/Russian README parity.
+- Update the pinned checkout action and retain verified model-free development packages and matching sources as CI artifacts.
+- Run the public install command through Bash explicitly, so it also works from zsh and fish.
 
 ## 0.14.7 (127) — 2026-12-11
 

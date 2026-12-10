@@ -52,3 +52,17 @@ lifecycle and already mixes clients. Native host behavior remains N01–N09.
 Custom bten control is a +1 CFNumber (0/1), declared CFPropertyList for remote
 HAL marshaling. None means no data in the SDK, not opaque scalar bytes. btrp is
 a +1 dictionary. NativeMetrics owns/releases replies; changes require idle.
+
+## Consumed mixed-buffer storage (2026-12-11)
+
+WriteMix's `ioMainBuffer` is mutable in-place callback-scoped storage owned by
+HAL. After synchronously copying the supplied full mix into our separate atomic
+transport, clear exactly `frames * bytesPerFrame` in that supplied extent. A
+valid-time write during an unavailable clock snapshot is also cleared and not
+published. Invalid argument/time errors do not claim to consume the buffer. No
+pointer or asynchronous ownership survives the callback. No per-client mixing,
+ProcessOutput tap or reader-side clearing is introduced. A fake host reuses a
+512-frame consumed buffer after one 16384-frame period, refills only its trailing
+256 frames, and verifies silent prefix plus exact fresh suffix for four readers;
+this regression failed against the prior runtime. Native catch-up behavior and
+continuous soak remain separate acceptance gates.

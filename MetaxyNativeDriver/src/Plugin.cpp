@@ -134,14 +134,23 @@ static OSStatus doIO(AudioServerPlugInDriverRef driver,AudioObjectID device,Audi
         Diagnostics::increment(storage.transport.diagnostics.invalid); return kAudioHardwareIllegalOperationError;
     }
     const auto snapshot=storage.clock.snapshot();
-    if(!snapshot.valid) return noErr;
+    if(!snapshot.valid) {
+        if(!read) std::memset(main,0,size_t(frames)*bytesPerFrame);
+        return noErr;
+    }
     trace.sample=index;trace.epoch=snapshot.epoch;
     if(read) {
         // Partial prefix before sample zero is explicitly silent.
         const auto prefix=index<delay?std::min<uint64_t>(frames,delay-index):0;
         if(prefix<frames) storage.transport.read(snapshot.epoch,index+prefix-delay,frames-static_cast<uint32_t>(prefix),static_cast<unsigned char*>(main)+prefix*bytesPerFrame);
         if(!storage.clock.unchanged(snapshot)) std::memset(main,0,size_t(frames)*bytesPerFrame);
-    } else storage.transport.write(snapshot.epoch,index,frames,main);
+    } else {
+        storage.transport.write(snapshot.epoch,index,frames,main);
+        // HAL owns this mutable in-place mixed buffer. Our synchronous copy is
+        // complete; clear the consumed extent before HAL can reuse its storage.
+        // Reader storage is separate and must never be cleared by a reader.
+        std::memset(main,0,size_t(frames)*bytesPerFrame);
+    }
     return noErr;
 }
 static AudioServerPlugInDriverInterface makeInterface() {
