@@ -23,8 +23,6 @@ jobs:
   macos:
     runs-on: macos-26
     timeout-minutes: 30
-    env:
-      VOICE_LAB_ASR_RUNTIME: ${{ runner.temp }}/metaxy-runtime
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Verify publication boundary
@@ -35,7 +33,9 @@ jobs:
           swift --version
           xcodebuild -version
       - name: Prepare pinned service Python without models
-        run: python3 scripts/assemble_runtime.py --output "$VOICE_LAB_ASR_RUNTIME" --cache "$RUNNER_TEMP/runtime-cache"
+        run: |
+          python3 scripts/assemble_runtime.py --output "$RUNNER_TEMP/metaxy-runtime" --cache "$RUNNER_TEMP/runtime-cache"
+          printf 'VOICE_LAB_ASR_RUNTIME=%s\n' "$RUNNER_TEMP/metaxy-runtime" >> "$GITHUB_ENV"
       - name: Build and run offline self-tests
         env:
           VOICE_LAB_BUILD_JOBS: 3
