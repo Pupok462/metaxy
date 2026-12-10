@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.7 (120) — 2026-12-10
+
+- File processing now shows and remembers the source language independently of call languages. The selected language is passed to ASR, including transcript-only jobs.
+- The GitHub demo plays inline; installation instructions explain where to reopen Metaxy after restarting.
+
 ## 0.14.7 (117) — app-only Mac installer
 
 - Keep the standard installer focused on the app, virtual microphone and portable service Python. Remove mandatory model downloads, inference engines and Homebrew/media-tool installation.

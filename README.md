@@ -6,8 +6,9 @@
 
 Metaxy translates the other person's speech into your headphones or captions, and can send your translated voice into a call. A small floating control, **Orbiz**, keeps the conversation within reach. You can also drop an audio or video file onto it to transcribe, translate, subtitle or dub it.
 
-[![Watch the 26-second Metaxy demo](docs/assets/metaxy-demo.jpg)](https://github.com/Pupok462/metaxy/releases/download/demo-2026-12-10/Metaxy-demo.mp4)
-<p align="center"><a href="https://github.com/Pupok462/metaxy/releases/download/demo-2026-12-10/Metaxy-demo.mp4"><strong>▶ Watch the 26-second demo</strong></a> · <a href="https://github.com/Pupok462/metaxy/releases/tag/demo-2026-12-10">1080p60 version</a></p>
+https://github.com/user-attachments/assets/57d8d23f-d60d-4083-8357-3ab51f84652a
+
+[1080p60 version](https://github.com/Pupok462/metaxy/releases/tag/demo-2026-12-10)
 
 *Staged presentation with original recordings and AI-generated translated voices (OpenAI GPT Live: cedar / marin). This is not a latency benchmark.*
 
@@ -25,7 +26,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install
 
 **Apple Silicon · macOS 15+ target · 3 GB free build space.** Building requires macOS SDK 26+; the script opens Apple's tools installer if missing and explains when an update is needed. It verifies portable Python, builds/tests Metaxy, and creates a package containing the app and driver. Python is a small service dependency, not a model runtime; no Homebrew, Ollama, FFmpeg or model installation is performed. Source installation does not require a paid Apple Developer account. Runtime compatibility before macOS 26 has not yet been tested.
 
-macOS asks for an administrator password and permissions. Restart after installing the audio driver. The installer refuses to replace a running Metaxy. Use `bash install.sh --prepare-only` to produce a package without installing it. [Full procedure, offline features and limitations →](docs/install.md)
+macOS asks for an administrator password and permissions. Restart after installing the audio driver, then open **Metaxy** from Applications (`/Applications/Metaxy.app`). The installer refuses to replace a running Metaxy. Use `bash install.sh --prepare-only` to produce a package without installing it. [Full procedure, offline features and limitations →](docs/install.md)
 
 1. Open **Models / Connections** and configure a provider for the direction you need.
 2. Choose your language, the other person's language and the call application. Grant the requested macOS microphone/audio permissions.

@@ -22,6 +22,17 @@ import Foundation
             let manifest = try TranscriptHQDocument.json(imported.directory.appendingPathComponent("manifest.json")).0
             let tracks = manifest["tracks"] as? [[String: Any]] ?? []
             check(tracks.count == 1 && tracks[0]["mixed"] as? Bool == true && tracks[0]["id"] as? String == "incoming-original", "mixed imports do not invent the owner's identity")
+            var callConfig = TranscriptHQConfiguration(python: original, script: original)
+            callConfig.stt = STTConfiguration(connectionID: UUID(), adapter: .appleSpeech, locale: "ru-RU", incomingLocale: "en-US")
+            let captureHash = try MeetingRecordingImport.hash(imported.directory.appendingPathComponent("manifest.json"))
+            try FileJob(preset: .transcript, target: "en", source: "ru").write(to: imported.directory, defaults: defaults)
+            let fileConfig = try callConfig.forFile(in: imported.directory)
+            check(fileConfig.language == "ru" && fileConfig.stt?.incomingLocale == "ru" && fileConfig.stt?.locale == "ru", "Russian transcript-only file overrides the English call language for ASR")
+            let unchangedCaptureHash = try MeetingRecordingImport.hash(imported.directory.appendingPathComponent("manifest.json"))
+            check(callConfig.stt?.incomingLocale == "en-US" && unchangedCaptureHash == captureHash, "file language leaves call settings and capture manifest unchanged")
+            try FileJob(preset: .translatedText, target: "ru", source: "en").write(to: imported.directory, defaults: defaults)
+            check(try callConfig.forFile(in: imported.directory).stt?.incomingLocale == "en", "changing the file language invalidates the ASR connection snapshot")
+            try FileManager.default.removeItem(at: imported.directory.appendingPathComponent(FileJob.fileName))
             if let ffmpeg = Bundle.main.resourceURL?.appendingPathComponent("TranscriberRuntime/ffmpeg"), FileManager.default.isExecutableFile(atPath: ffmpeg.path) {
                 for format in ["m4a", "mp3", "aiff", "caf", "mp4", "aac", "flac", "ogg", "opus", "webm", "mov", "mkv", "wma", "m4b", "3gp", "mpeg", "mpg", "avi", "m4v", "wave", "aif"] {
                     let folder = root.appendingPathComponent("format-" + format)
