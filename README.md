@@ -41,7 +41,7 @@ macOS asks for an administrator password and permissions. Restart after installi
 
 Orbiz floats above your work or docks at the screen edge. Choose what you hear and what the other person receives, then start a session with your languages and provider.
 
-<p align="center"><img src="docs/assets/metaxy-orbiz-en.gif" width="640" alt="Guided tour: a pointer visits all five Orbiz controls, with native animations and English action hints" /></p>
+<p align="center"><img src="docs/assets/metaxy-orbiz-en.gif" width="640" alt="Guided tour on white: five Orbiz controls at the left edge, then collapse, drag to the center and reopen" /></p>
 
 ### Read along in both directions
 
@@ -65,7 +65,7 @@ Connect a supported local server or remote service. Set the endpoint and model f
 
 <p align="center"><img src="docs/assets/metaxy-api-en.png" width="640" alt="Recognition API settings with a synthetic endpoint and model name" /></p>
 
-*Captured from native app views with sample data in a separate process. The GIF is a guided tour: fixture state triggers the existing animations and hints, and a pointer is added in editing. No live calls, private endpoints or keys are shown.*
+*Captured from native app views with sample data in a separate process. The GIF is a guided tour: Orbiz starts at the left edge, shows its five controls, collapses, moves to the center and opens again. Fixture state triggers the native animations and hints; the pointer is added in editing. No live calls, private endpoints or keys are shown.*
 
 Bring your own provider accounts. Metaxy is free software; external APIs may charge separately. Audio or text goes to the provider you select. [How data is handled →](docs/privacy.md)
 
