@@ -26,10 +26,10 @@ Bring your own provider accounts. Metaxy is free software; external APIs may cha
 
 ## Install on Mac
 
-From a downloaded or cloned source checkout, run one command:
+Run one command in Terminal:
 
 ```bash
-bash install.sh
+bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)
 ```
 
 **Apple Silicon · macOS 15+ target · 3 GB free build space.** Building requires macOS SDK 26+; the script opens Apple's tools installer if missing and explains when an update is needed. It verifies portable Python, builds/tests Metaxy, and creates a package containing the app and driver. Python is a small service dependency, not a model runtime; no Homebrew, Ollama, FFmpeg or model installation is performed. Source installation does not require a paid Apple Developer account. Runtime compatibility before macOS 26 has not yet been tested.

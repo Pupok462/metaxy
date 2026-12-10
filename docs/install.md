@@ -1,14 +1,13 @@
 # Mac source installer
 
-Run `bash install.sh` inside the source checkout. Once the repository is public,
-the bootstrap also supports a single command without a checkout:
+Run one command in Terminal; no source checkout is needed:
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)
 ```
 
-The URL becomes usable only after publication. It downloads the current source
-from that repository; inspect the script first if you want to review what runs.
+It downloads the current source from this repository; inspect the script first
+if you want to review what runs. From a source checkout, use `bash install.sh`.
 Windows and Intel Macs are not supported by this installer.
 
 ## What is installed
@@ -79,8 +78,10 @@ speech/voice assets through its own OS settings. Metaxy does not install them.
 ## Prepare without installing
 
 ```bash
-bash install.sh --prepare-only
+bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh) --prepare-only
 ```
+
+From a source checkout, use `bash install.sh --prepare-only`.
 
 Downloads are cached under `~/Library/Caches/Metaxy/installer`. Each run uses a
 new build folder, retaining failed builds and finished packages. Set
