@@ -1,9 +1,9 @@
 # Mac source installer
 
-Run one command in Terminal; no source checkout is needed:
+Run one command in Terminal (Bash, zsh or fish); no source checkout is needed:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)
+bash -c 'bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)'
 ```
 
 It downloads the current source from this repository; inspect the script first
@@ -83,7 +83,7 @@ speech/voice assets through its own OS settings. Metaxy does not install them.
 ## Prepare without installing
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh) --prepare-only
+bash -c 'bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh) --prepare-only'
 ```
 
 From a source checkout, use `bash install.sh --prepare-only`.

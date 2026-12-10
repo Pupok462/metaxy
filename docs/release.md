@@ -11,9 +11,9 @@ installation on a clean Mac or experimental native-driver acceptance.
 
 Build 125 passed the local source checks, 11,956 native self-checks and 196 Python
 tests (one skipped), including capture-gap and eight-minute clock-drift regressions. Its
-model-free app/runtime/driver package is checked before publication. The
-previous build 124 [GitHub macOS CI run](https://github.com/Pupok462/metaxy/actions/runs/48606954211)
-also passed, including package/source verification; its development environment
+model-free app/runtime/driver package was verified locally. Build 125 also
+passed both source and macOS checks in [GitHub CI](https://github.com/Pupok462/metaxy/actions/runs/48609753215),
+including package/source verification; the CI development environment
 skipped nine Python tests. The local model-free package was separately verified
 with portable service Python and the default virtual microphone.
 

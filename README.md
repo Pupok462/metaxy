@@ -18,10 +18,10 @@ The source installer builds Metaxy on your Mac and includes the virtual micropho
 
 ## Install on Mac
 
-Run one command in Terminal:
+Run one command in Terminal (Bash, zsh or fish):
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)
+bash -c 'bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)'
 ```
 
 **Apple Silicon · macOS 15+ target · 3 GB free build space.** Building requires macOS SDK 26+; the script opens Apple's tools installer if missing and explains when an update is needed. It verifies portable Python, builds/tests Metaxy, and creates a package containing the app and driver. Python is a small service dependency, not a model runtime; no Homebrew, Ollama, FFmpeg or model installation is performed. Source installation does not require a paid Apple Developer account. Runtime compatibility before macOS 26 has not yet been tested.
@@ -41,7 +41,7 @@ macOS asks for an administrator password and permissions. Restart after installi
 
 Orbiz floats above your work or docks at the screen edge. Choose what you hear and what the other person receives, then start a session with your languages and provider.
 
-<p align="center"><img src="docs/assets/metaxy-orbiz-en.gif" width="640" alt="Guided native preview of all five Orbiz control animations and English action hints" /></p>
+<p align="center"><img src="docs/assets/metaxy-orbiz-en.gif" width="640" alt="Guided tour: a pointer visits all five Orbiz controls, with native animations and English action hints" /></p>
 
 ### Read along in both directions
 
@@ -61,7 +61,7 @@ Connect a supported local server or remote service. Set the endpoint and model f
 
 <p align="center"><img src="docs/assets/metaxy-api-en.png" width="640" alt="Recognition API settings with a synthetic endpoint and model name" /></p>
 
-*Native app views with sample data in a separate process. The GIF activates the five existing animations and hints through fixture state; it contains no cursor. Only empty margins, scale and GIF encoding are changed. No live calls, private endpoints or keys are shown.*
+*Captured from native app views with sample data in a separate process. The GIF is a guided tour: fixture state triggers the existing animations and hints, and a pointer is added in editing. No live calls, private endpoints or keys are shown.*
 
 Bring your own provider accounts. Metaxy is free software; external APIs may charge separately. Audio or text goes to the provider you select. [How data is handled →](docs/privacy.md)
 
