@@ -184,11 +184,11 @@ struct ModelConnectionsDocument: Codable, Equatable, Sendable {
         }
         return result
     }
-    nonisolated private static func addDefaultDiarization(to document: inout ModelConnectionsDocument) {
+    nonisolated private static func addDefaultDiarization(to document: inout ModelConnectionsDocument, activate: Bool = true) {
         var record = ModelConnectionRecord(adapter: .sherpaONNX)
         record.id = UUID(uuidString: "00000000-0000-4000-8000-000000000003")!
         if !document.connections.contains(where: { $0.id == record.id }) { document.connections.append(record) }
-        document.bindings[DiarizationConfiguration.task] = record.id
+        if activate { document.bindings[DiarizationConfiguration.task] = record.id }
     }
     nonisolated static func diarizationConfiguration(defaults: UserDefaults) throws -> DiarizationConfiguration {
         let document = try read(defaults: defaults)
@@ -203,12 +203,13 @@ struct ModelConnectionsDocument: Codable, Equatable, Sendable {
         var whisper = ModelConnectionRecord(adapter: .whisperCLI)
         whisper.id = UUID(uuidString: "00000000-0000-4000-8000-000000000002")!
         let legacy = defaults.string(forKey: "VOICE_LAB_ASR_MODEL") ?? ""
-        whisper.model = legacy.isEmpty ? (BundledRuntime.asrModel?.path ?? "large-v3") : legacy
+        whisper.model = legacy.isEmpty ? "large-v3" : legacy
         whisper.locale = defaults.string(forKey: "VOICE_LAB_ASR_LANGUAGE") ?? "auto"
         var document = ModelConnectionsDocument(connections: [apple, whisper], bindings: [
-            STTTaskKind.dictation.rawValue: BundledRuntime.asrModel == nil ? apple.id : whisper.id,
-            STTTaskKind.meetingTranscription.rawValue: legacy.isEmpty && BundledRuntime.asrModel == nil ? apple.id : whisper.id])
-        addDefaultDiarization(to: &document)
+            STTTaskKind.dictation.rawValue: apple.id,
+            STTTaskKind.meetingTranscription.rawValue: legacy.isEmpty ? apple.id : whisper.id])
+        // Optional local models are never activated for a fresh profile.
+        addDefaultDiarization(to: &document, activate: false)
         // Read existing profiles without rewriting the pipeline or granting new trust.
         // The current processor stays active until the user explicitly applies a connection.
         let url = defaults.string(forKey: "VOICE_LAB_PROCESSOR_CONFIG").map { URL(fileURLWithPath: $0) } ?? MeetingProcessingSettings.configURL

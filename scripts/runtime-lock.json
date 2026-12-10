@@ -7,71 +7,8 @@
       "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.12.16%2B20261208-aarch64-apple-darwin-install_only_stripped.tar.gz",
       "sha256": "141b69743c3d14686cce46e5264152f8f906ae31d41b2d8e2987542606ce24c9",
       "license": "PSF-2.0 and bundled component licenses"
-    },
-    "sherpa": {
-      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-onnxruntime-1.27.1-osx-arm64-shared.tar.bz2",
-      "sha256": "2bb3932c6ff2b5dc5924141cd8c8de8b0093cba88e20e8716ccf9a72b86f7c41",
-      "license": "Apache-2.0; ONNX Runtime MIT"
-    },
-    "llama": {
-      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-macos-arm64.tar.gz",
-      "sha256": "3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9",
-      "license": "MIT"
-    },
-    "whisper-model": {
-      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
-      "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
-      "license": "MIT"
-    },
-    "vad-model": {
-      "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin",
-      "sha256": "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf",
-      "license": "MIT"
-    },
-    "segmentation-model": {
-      "url": "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx",
-      "sha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
-      "license": "MIT"
-    },
-    "speaker-model": {
-      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
-      "sha256": "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5",
-      "license": "Apache-2.0"
-    },
-    "local-text-model": {
-      "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
-      "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
-      "license": "Apache-2.0"
-    },
-    "whisper-source": {
-      "url": "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz",
-      "sha256": "7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445",
-      "license": "MIT"
-    },
-    "segmentation-license": {
-      "url": "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/LICENSE",
-      "sha256": "14d7016ad68e7394d6e6b78d96cc2ae431c905287b89674cfdf021e79e62b8ba",
-      "license": "MIT"
-    },
-    "text-model-license": {
-      "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE",
-      "sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
-      "license": "Apache-2.0"
-    },
-    "whisper-license": {
-      "url": "https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.6/LICENSE",
-      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
-      "license": "MIT"
-    },
-    "sherpa-license": {
-      "url": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/LICENSE",
-      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-      "license": "Apache-2.0"
-    },
-    "speaker-license": {
-      "url": "https://raw.githubusercontent.com/modelscope/3D-Speaker/refs/heads/main/LICENSE",
-      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-      "license": "Apache-2.0"
     }
-  }
+  },
+  "profile": "application-macos-arm64",
+  "models_included": false
 }

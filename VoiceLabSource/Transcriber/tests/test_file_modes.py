@@ -10,6 +10,13 @@ import wave
 import file_modes as fm
 
 
+def require_ffmpeg(test):
+    try:
+        fm._ffmpeg()
+    except FileNotFoundError:
+        test.skipTest("optional FFmpeg is not installed")
+
+
 def tone(seconds, rate=fm.RATE, value=4000):
     return array.array("h", [value if (i // 40) % 2 else -value for i in range(int(seconds * rate))])
 
@@ -46,6 +53,7 @@ class CueTests(unittest.TestCase):
         fm.validate_job({"schema_version": 1, "modes": ["subtitles"], "subtitles": {"language": "source"}})
 
     def test_place_never_overlaps_and_speeds_up(self):
+        require_ffmpeg(self)
         cues = [{"id": "a", "start_ms": 0}, {"id": "b", "start_ms": 1000}]
         track, report = fm.place(cues, {"a": tone(2.0), "b": tone(0.5)}, 3000)
         self.assertGreater(report[0]["speedup"], 1.5)
@@ -55,6 +63,7 @@ class CueTests(unittest.TestCase):
 
 class RunTests(unittest.TestCase):
     def setUp(self):
+        require_ffmpeg(self)
         self.temp = tempfile.TemporaryDirectory(prefix="file-modes-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

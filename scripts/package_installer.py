@@ -130,14 +130,14 @@ def main() -> None:
     parser.add_argument('--driver-profile', choices=['legacy', 'native'], default='legacy', help='Native requires explicit opt-in; legacy remains the release default')
     parser.add_argument('--profile', choices=['development', 'production'], default='development')
     parser.add_argument('--driver-identity', help='Developer ID Application identity for explicit native production builds')
-    parser.add_argument('--require-complete-runtime', action='store_true', help='Reject packages without Python, tools and every baseline model')
+    parser.add_argument('--require-app-runtime', action='store_true', help='Require model-free Python runtime and reject extra components')
     args = parser.parse_args()
     app = args.app.resolve()
     metadata = validate_app(app)
     runtime = app / 'Contents/Resources/TranscriberRuntime'
-    complete = validate_runtime(runtime) if args.require_complete_runtime else None
+    application = validate_runtime(runtime) if args.require_app_runtime else None
     minimum_os = metadata['LSMinimumSystemVersion']
-    if complete and minimum_os != complete['minimum_macos']:
+    if application and minimum_os != application['minimum_macos']:
         raise ValueError('Application and runtime macOS requirements differ')
     version, build = metadata['CFBundleShortVersionString'], metadata['CFBundleVersion']
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
@@ -183,6 +183,7 @@ def main() -> None:
                           'Matching driver source, license and attribution: /Library/Application Support/Metaxy/Driver.\n'
                           'Close audio apps and restart your Mac after installation/update. Existing BlackHole and default audio devices are preserved.\n'
                           'Select Metaxy as the microphone in Zoom/Meet. Physical microphone and playback follow the call or macOS automatically; manual overrides are in Advanced settings.\n'
+                          'No models or inference engines are installed. Connect your chosen local or remote provider in Models / Connections.\n'
                           'This is a local development package, not a notarized public release.\n')
         distribution = ET.Element('installer-gui-script', {'minSpecVersion': '2'})
         ET.SubElement(distribution, 'title').text = 'Metaxy'
@@ -209,7 +210,7 @@ def main() -> None:
         expanded = work / 'expanded'
         run('pkgutil', '--expand-full', product, expanded)
         check_payload(expanded, app, source)
-        if complete:
+        if application:
             payload = next(p for p in expanded.glob('*.pkg/Payload') if (p / 'Applications/Metaxy.app').is_dir())
             validate_runtime(payload / 'Applications/Metaxy.app/Contents/Resources/TranscriberRuntime')
         shutil.copy2(product, output / product.name)
@@ -224,11 +225,11 @@ def main() -> None:
                   'bundled_python_transcriber_included': (app / 'Contents/Resources/Transcriber').is_dir(),
                   'bundled_asr_runtime_available': json.loads((app / 'Contents/Resources/TranscriberRuntime/runtime.json').read_text()).get('available', False),
                   'driver_source_included': True, 'components': 2, 'driver_required': True, 'installed_on_this_mac': False,
-                  'complete_runtime': bool(complete), 'runtime_profile': complete['profile'] if complete else 'development',
-                  'bundled_python': bool(complete), 'bundled_translation_model': bool(complete),
+                  'application_runtime': bool(application), 'runtime_profile': application['profile'] if application else 'development',
+                  'bundled_python': bool(application), 'models_included': False if application else None,
                   'package_bytes': product.stat().st_size,
                   'minimum_macos': minimum_os,
-                  'public_distribution_licensing': 'GPL-3.0-only; supplied runtimes/models require separate review', 'notarized': False, 'sha256': artifacts}
+                  'public_distribution_licensing': 'GPL-3.0-only; portable Python retains its component licenses', 'notarized': False, 'sha256': artifacts}
         (output / 'PackageReport.json').write_text(json.dumps(report, indent=2) + '\n')
     print(output)
 

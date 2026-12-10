@@ -117,15 +117,26 @@ def die(msg):
 
 def ffmpeg():
     exe = os.path.join(BIN, "ffmpeg")
-    if not os.path.exists(exe):
-        die("В сборке отсутствует локальный ASR runtime")
-    return exe
+    if os.path.isfile(exe) and os.access(exe, os.X_OK):
+        return exe
+    installed = shutil.which("ffmpeg")
+    if installed:
+        return installed
+    raise FileNotFoundError("Для этой обработки нужен FFmpeg. Установи его отдельно и добавь в PATH.")
 
 
 def to_wav(src, dst):
     """Любой вход -> 16 кГц моно PCM, как ждут и whisper.cpp, и sherpa."""
+    try:
+        converter = ffmpeg()
+    except FileNotFoundError:
+        # macOS supplies audio conversion independently of optional model tools.
+        if os.path.isfile("/usr/bin/afconvert"):
+            subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", src, dst], check=True)
+            return dst
+        raise
     subprocess.run(
-        [ffmpeg(), "-y", "-v", "error", "-i", src,
+        [converter, "-y", "-v", "error", "-i", src,
          "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", dst],
         check=True,
     )

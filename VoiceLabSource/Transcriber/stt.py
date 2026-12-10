@@ -143,6 +143,8 @@ def normalize(response, duration, engine, locale, *, model_padding=False):
 
 def run_json(argv, timeout, *, output=None, credential=False):
     env = {k: v for k, v in os.environ.items() if k in ('HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'USER', 'SHELL')}
+    # A Python adapter may use our signed interpreter; keep its bundle immutable.
+    env['PYTHONDONTWRITEBYTECODE'] = '1'
     if credential and os.environ.get('METAXY_STT_KEY'):
         env['METAXY_STT_KEY'] = os.environ['METAXY_STT_KEY']
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:

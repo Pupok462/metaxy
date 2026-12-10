@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, validate and optionally install a complete source-built Metaxy."""
+"""Build, validate and optionally install a model-free source-built Metaxy."""
 from __future__ import annotations
 
 import argparse
@@ -29,7 +29,7 @@ def active_apps():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prepare-only', action='store_true')
-    parser.add_argument('--runtime', type=Path, help='Reuse a verified complete runtime')
+    parser.add_argument('--runtime', type=Path, help='Reuse a verified model-free application runtime')
     parser.add_argument('--output', type=Path, help='New output directory')
     parser.add_argument('--cache', type=Path, required=True)
     args = parser.parse_args()
@@ -38,13 +38,13 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     runtime = args.runtime.resolve() if args.runtime else output / 'runtime'
     if not args.runtime:
-        assemble(runtime, args.cache.resolve(), Path('/opt/homebrew/bin/brew'))
+        assemble(runtime, args.cache.resolve())
     manifest = validate_runtime(runtime)
     if version_tuple(platform.mac_ver()[0]) < version_tuple(manifest['minimum_macos']):
         raise SystemExit('This runtime requires macOS ' + manifest['minimum_macos'] + ' or later')
     # Ignore shell aliases, developer wrappers, Python overrides and API keys.
     environment = {key: os.environ[key] for key in ('HOME', 'TMPDIR', 'USER', 'LOGNAME') if key in os.environ}
-    environment.update(PATH=str(runtime / 'python/bin') + ':/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+    environment.update(PATH=str(runtime / 'python/bin') + ':/usr/bin:/bin:/usr/sbin:/sbin',
                        VOICE_LAB_ASR_RUNTIME=str(runtime), VOICE_LAB_BUILD_APP=str(output / 'Metaxy.app'),
                        PYTHONDONTWRITEBYTECODE='1', LC_ALL='C')
     def run(*command):
@@ -53,10 +53,10 @@ def main():
         run('/usr/bin/make', target)
     packages = output / 'installer'
     run(runtime / 'python/bin/python3', ROOT / 'scripts/package_installer.py', '--app', output / 'Metaxy.app',
-        '--output', packages, '--require-complete-runtime')
+        '--output', packages, '--require-app-runtime')
     package = next(packages.glob('*.pkg'))
     receipt = {'status': 'prepared', 'package': str(package), 'sha256': sha(package),
-               'runtime_profile': manifest['profile'], 'installed': False,
+               'runtime_profile': manifest['profile'], 'models_included': False, 'installed': False,
                'minimum_macos': manifest['minimum_macos'],
                'driver_activation_tested': False, 'notarized': False}
     report = output / 'InstallReport.json'

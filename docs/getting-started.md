@@ -6,7 +6,7 @@ Metaxy currently ships as source. On an Apple Silicon Mac, run this from the rep
 bash install.sh
 ```
 
-The command prepares the build tools, isolated Python, Whisper, local text model, speaker models, media tools, app and virtual microphone driver. macOS asks for administrator approval and permissions; restart after installing the driver. Allow about 4.3 GB of downloads and at least 35 GB of free build space. See [complete installation](install.md) for requirements, verification and `--prepare-only`. No signed, notarized public binary is available yet.
+The command prepares the app, virtual microphone and portable service Python, then runs the build/tests. Models and inference engines are not installed. Allow 3 GB free build space; Apple build tools with SDK 26+ are required. macOS asks for administrator approval and permissions; restart after installing the driver. See [installation](install.md). No notarized public binary is available yet.
 
 ## Development build
 
@@ -16,7 +16,7 @@ From the repository root:
 
 ```bash
 make verify
-VOICE_LAB_ASR_RUNTIME_OPTIONAL=1 make build
+make build
 make test
 open Metaxy.app
 ```
@@ -25,14 +25,16 @@ open Metaxy.app
 
 ## Local transcription
 
-The complete installer includes the Python pipeline, Whisper large-v3-turbo, speaker models and Qwen3-4B for local file translation. For a custom development build, `prepare_transcriber_runtime.py` accepts `VOICE_LAB_ASR_RUNTIME`, or discovers the local `VoiceLabSource/TranscriberRuntime` directory / an installed OpenWhispr runtime. That compatibility helper itself does not download models; `install.sh` assembles the complete runtime. Review the tools' licenses before redistributing binaries. See [pipeline documentation](../VoiceLabSource/Transcriber/README.md).
+Models are user-managed. Choose Apple speech where available, a compatible local/remote transcription API, or a local executable in **Models / Connections**. Install any local tools/models yourself. Speaker separation is optional and disabled for a fresh profile. Optional video/file conversions require separately installed FFmpeg/FFprobe. See [optional features](install.md#optional-features) and the [pipeline documentation](../VoiceLabSource/Transcriber/README.md).
+
+Development builds copy an ASR runtime only when explicitly supplied; they never discover and bundle models from other installed apps:
 
 ```bash
 VOICE_LAB_ASR_RUNTIME=/absolute/path/to/compatible/runtime make build
 make test
 ```
 
-The optional build flag skips the runtime only when none was supplied or discovered; it does not ignore a broken runtime. Select the model and processing connections in **Recording and processing**. API and subscription/CLI text processors are optional; none is a paid default.
+A supplied runtime must be complete for its selected profile; broken inputs fail the build. No paid provider is activated by default.
 
 ## Set up a conversation
 
@@ -54,7 +56,7 @@ Drop a file onto Orbiz, or open **Recording and processing → Voice message or 
 | No incoming audio/captions | Selected call app, enabled direction, macOS audio-capture permission, provider readiness |
 | Others cannot hear the translation | Call app microphone is Metaxy; virtual driver installed; correct physical microphone in Devices |
 | Silence after switching models | Provider validation and Call readiness; use **Reconnect translation** in the menu |
-| Local transcription unavailable | Use the complete installer; an optional interface-only development build does not bundle models |
+| Local transcription unavailable | Select a configured API/Apple speech, or install and connect your chosen local tools/models |
 | Provider rejected the key | Key belongs to the selected provider and has access/credit; never paste it into an issue |
 | Build fails before compilation | Xcode selection/license, SDK version and Python 3; report the first redacted error |
 

@@ -14,10 +14,10 @@ import Foundation
         var keys: [String: String] = [:]
         do {
             try settingsFlow(check: check)
-            let localAdapter: STTAdapterKind = BundledRuntime.asrModel == nil ? .appleSpeech : .whisperCLI
+            let localAdapter: STTAdapterKind = .appleSpeech
             check(try ModelConnectionsStore.sttConfiguration(for: .dictation, defaults: defaults).adapter == localAdapter, "new dictation uses installed local speech backend")
             check(try ModelConnectionsStore.sttConfiguration(for: .meetingTranscription, defaults: defaults).adapter == localAdapter, "new meeting uses installed local speech backend")
-            check(try ModelConnectionsStore.diarizationConfiguration(defaults: defaults).adapter == "sherpaONNX", "shared local diarization enabled")
+            check(try ModelConnectionsStore.diarizationConfiguration(defaults: defaults).adapter == "disabled", "fresh profile does not require diarization models")
             var old = ModelConnectionsStore.initial(defaults: defaults)
             old.schemaVersion = 1
             old.connections.removeAll { $0.adapter.isDiarization }; old.bindings.removeValue(forKey: DiarizationConfiguration.task)
@@ -29,7 +29,7 @@ import Foundation
             let legacy = try ModelConnectionsStore.sttConfiguration(for: .meetingTranscription, defaults: defaults)
             check(legacy.adapter == .whisperCLI && legacy.model == "/tmp/explicit-model.bin", "explicit legacy Whisper path preserved")
             let store = ModelConnectionsStore(defaults: defaults, writeKey: { keys[$0] = $1 })
-            let bundled = store.connection(for: DiarizationConfiguration.task)!
+            let bundled = store.document.connections.first { $0.adapter == .sherpaONNX }!
             try store.assign(nil, to: DiarizationConfiguration.task)
             check(try ModelConnectionsStore.diarizationConfiguration(defaults: defaults).adapter == "disabled", "explicit disable survives reload")
             try store.assign(bundled.id, to: DiarizationConfiguration.task)

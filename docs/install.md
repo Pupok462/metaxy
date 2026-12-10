@@ -1,7 +1,7 @@
-# Complete Mac source installer
+# Mac source installer
 
 Run `bash install.sh` inside the source checkout. Once the repository is public,
-the same bootstrap supports a single command without a checkout:
+the bootstrap also supports a single command without a checkout:
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)
@@ -15,39 +15,31 @@ Windows and Intel Macs are not supported by this installer.
 
 | Component | Purpose |
 | --- | --- |
-| `/Applications/Metaxy.app` | Native Swift application and file pipeline |
-| `Between.driver`, displayed as Metaxy | Separate GPLv3 virtual microphone in the system HAL directory |
-| Relocatable Python 3.12 | Runs the bundled file pipeline without system Python |
-| whisper.cpp + Whisper large-v3-turbo + Silero VAD | Local multilingual speech recognition |
-| sherpa-onnx + segmentation + CAMPPlus | Local speaker separation |
-| llama.cpp + Qwen3-4B Q4_K_M | Local text translation for file jobs |
-| FFmpeg and FFprobe with their library closure | Audio/video decoding, subtitle tracks, burn-in and dubbing |
+| `/Applications/Metaxy.app` | Native Swift application and API/file pipeline |
+| `Between.driver`, displayed as Metaxy | GPLv3 virtual microphone in the system HAL directory |
+| Portable Python 3.12 inside the app | Service runtime for the API/file pipeline; no separate Python setup |
 
-Exact external inputs and SHA-256 digests are in
-[`scripts/runtime-lock.json`](../scripts/runtime-lock.json). Models and runtime
-binaries are downloaded during installation, never committed to Git.
-Python, models and tools live inside the app. Homebrew, CMake and FFmpeg are
-build dependencies; the installed app's file pipeline does not depend on their
-paths. Existing Ollama models and personal settings are not imported.
+**No models or inference engines are downloaded.** No Homebrew, Ollama, Whisper,
+sherpa-onnx, llama.cpp or FFmpeg is installed. Python is the only downloaded service
+dependency (about 21 MiB compressed); its URL and SHA-256 are pinned in
+[`scripts/runtime-lock.json`](../scripts/runtime-lock.json). Python and component
+licenses are retained inside the app. Existing local models are not copied.
 
-Apple Silicon, at least 8 GB RAM (16 GB recommended) and 35 GB free disk are
-required. The app's base target is macOS 15; each complete package derives its
-actual minimum from all bundled libraries and records it in the app, installer
-and reports. **The currently tested complete package requires macOS 26+** because
-of its FFmpeg dependencies. Earlier macOS versions are not verified.
-The **source build needs macOS SDK 26+**, available through recent
-Xcode/Command Line Tools on a compatible macOS version. If Apple's tools are
-absent, the script opens the system installer and waits. Apple may require a
-manual update, license acceptance or OS update; the script cannot bypass that.
+The app targets **Apple Silicon, macOS 15+**. Allow **3 GB free build space** in
+addition to Apple's development tools. The installer derives its minimum macOS
+from bundled binaries and checks it against the host. Earlier macOS versions
+than the tested macOS 26 are not yet validated.
+The **source build needs macOS SDK 26+**. If Apple's Command Line Tools are absent,
+the script opens the system installer and waits. A tools update, license
+acceptance or OS update can require a manual step.
 
 ## Installation steps
 
-The command checks the platform, memory, disk and tools; installs missing
-Homebrew build dependencies; resumes model downloads; verifies every download;
-assembles the portable runtime; then runs `make verify`, `make build` and
-`make test`. It builds a combined package and expands it again to verify both
-mandatory components and every runtime file. It saves matching application and
-driver source archives, licenses, hashes and a package report beside the package.
+The command checks the platform, disk and tools, verifies portable Python, then
+runs `make verify`, `make build` and `make test`. It builds a combined package and
+expands it to verify both mandatory components, signatures and all runtime hashes.
+It saves matching application and driver source archives, licenses and a package
+report beside the package.
 
 Only the final system installation runs with `sudo`. It refuses to replace a
 running Metaxy; close the app and install the saved package using the command it
@@ -57,8 +49,32 @@ microphone/audio-capture permissions. Choose **Metaxy** as the call app's
 microphone when using outgoing translation.
 
 The driver retains its historical filename and IDs to preserve saved routes.
-Existing BlackHole and default audio devices are not intentionally changed.
-The application package is nonrelocatable and version-checked by macOS Installer.
+Existing BlackHole and default audio devices are preserved. The application
+package is nonrelocatable and version-checked by macOS Installer.
+
+## Connect a provider
+
+Open **Models / Connections** and configure the adapter for your task: endpoint,
+model and optional credentials. Supported adapters include compatible local or
+remote APIs, Ollama and user commands; each adapter's protocol must match your
+server. Live translation uses the selected live provider. Accounts, API charges
+and locally installed model servers are managed by you.
+
+A fresh profile uses Apple speech where available and leaves optional speaker
+separation disabled. Existing saved connections are preserved. Apple can require
+speech/voice assets through its own OS settings. Metaxy does not install them.
+
+## Optional features
+
+- For local transcription, install the chosen ASR tools/models yourself and set
+  the corresponding connection or executable/model path.
+- For speaker separation, supply a compatible ONNX runtime/model set or your own
+  command, then explicitly select it in the connections settings.
+- For text processing, connect a compatible API or your existing local server.
+- Video decoding, subtitle muxing/burn-in and dubbing require a separately installed
+  FFmpeg/FFprobe on PATH. They are not part of the default installer.
+- Voice providers, custom voice cloning and future Eidos models are optional;
+  Metaxy does not supply paid access or a bundled voice-cloning model.
 
 ## Prepare without installing
 
@@ -67,35 +83,19 @@ bash install.sh --prepare-only
 ```
 
 Downloads are cached under `~/Library/Caches/Metaxy/installer`. Each run uses a
-new build folder, so failed builds and completed packages are retained. Set
-`METAXY_INSTALL_CACHE` to change the cache location. `--output` chooses a new
-build directory. Developers may use `--runtime` with an already verified complete
-runtime; missing files, altered hashes and incomplete model sets are rejected.
-No administrator password is needed to prepare a package when the build tools
-are already installed. No active app or driver is replaced in this mode.
-
-## Offline and optional features
-
-After installation, file transcription, speaker separation, text translation,
-subtitles and Apple-voice dubbing can run locally. Apple's optional voices may
-need a separate OS download. The bundled text server starts on loopback for one
-job with a private temporary key and stops when the task finishes or is cancelled.
-An explicitly selected text backend still takes precedence.
-
-Live call translation currently uses the configured external provider and its
-account/key. OpenAI, ElevenLabs, subscription processors, custom voice cloning
-and future Eidos models are optional; the installer does not supply paid access
-or promise voice cloning. Qwen3-4B is a baseline local model; translation quality
-and speed depend on language and hardware.
+new build folder, retaining failed builds and finished packages. Set
+`METAXY_INSTALL_CACHE` to change the cache location. `--output` chooses a new build
+directory. `--runtime` reuses a verified model-free Python runtime; extra models,
+missing files and altered hashes are rejected. No administrator password is
+needed to prepare a package when build tools are already installed.
 
 ## Signing and release coverage
 
-Source builds are signed locally (ad-hoc) and do not require paid Apple Developer
-membership. This does not turn a copied prebuilt app/package into a notarized
-public binary. A smooth downloaded binary release requires separate Developer ID
-signing/notarization and dependency/source-distribution review. The installer
-does not disable Gatekeeper, SIP or certificate validation.
+Source builds are signed locally (ad-hoc) and need no paid Apple Developer
+membership. A copied prebuilt app/package is not a notarized public release.
+Downloaded binary releases need separate signing/notarization and component
+source/license review. The installer does not disable Gatekeeper or SIP.
 
-Offline self-tests and relocated-runtime checks are separate from driver
-activation, clean-Mac install/update/uninstall and real-call acceptance. See
-[release verification](release.md) and [third-party notices](../THIRD_PARTY_NOTICES.md).
+Offline tests and expanded-package checks do not establish clean-Mac
+install/update/uninstall, driver activation after restart or real-call acceptance.
+See [release verification](release.md) and [third-party notices](../THIRD_PARTY_NOTICES.md).

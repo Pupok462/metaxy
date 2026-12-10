@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.7 (117) — app-only Mac installer
+
+- Keep the standard installer focused on the app, virtual microphone and portable service Python. Remove mandatory model downloads, inference engines and Homebrew/media-tool installation.
+- Connect user-selected local/remote providers; local models and optional media tools are installed separately by the user. Fresh profiles leave optional speaker separation disabled, and builds never import model files implicitly.
+- Preserve existing saved connections and the running app while preparing a verified package. Build 116 below is a superseded local experiment, not the distribution default.
+
 ## 0.14.7 (116) — complete Mac source installer
 
 - Add `bash install.sh` to download and verify the complete baseline runtime, build/test the app and package it with the mandatory virtual microphone. `--prepare-only` preserves the active app and audio system.

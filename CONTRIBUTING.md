@@ -13,7 +13,7 @@ Use Apple Silicon, macOS 15+, Xcode with macOS 26 SDK or newer, command-line too
 
 ```bash
 make verify
-VOICE_LAB_ASR_RUNTIME_OPTIONAL=1 make build
+make build
 make test
 make status
 ```
@@ -26,6 +26,6 @@ For full local ASR, supply the runtime described in [setup](docs/getting-started
 - For UI changes, inspect floating, docked, corner, collapsed/expanded and Reduce Motion states in a graphical macOS session. Synthetic snapshots do not establish live audio or Liquid Glass behavior.
 - Keep version/build values centralized in `VoiceLabSource/build.sh`.
 - Keep credentials, dependency trees, recordings, transcripts, logs, build outputs and packages out of commits. The explicit allowlist in `scripts/public_source.py` and `.gitignore` must agree.
-- Run `make verify`, `make build` (with the optional runtime flag if appropriate) and `make test`. State skipped live/provider checks honestly.
+- Run `make verify`, `make build` and `make test`. State skipped live/provider checks honestly.
 
 By submitting a contribution, you agree to license it under the project's [GPL-3.0-only terms](LICENSE). Preserve third-party copyright and provenance. For private vulnerability reports, use [SECURITY.md](SECURITY.md). Binary releases follow the [release checklist](docs/release.md).

@@ -10,7 +10,7 @@ installation on a clean Mac or experimental native-driver acceptance.
 ## Verify a source release
 
 1. Keep version/build values centralized in `VoiceLabSource/build.sh`.
-2. Run `make verify`, `VOICE_LAB_ASR_RUNTIME_OPTIONAL=1 make build`, and `make test`
+2. Run `make verify`, `make build`, and `make test`
    from a clean source export. Supply a separately reviewed runtime to test local
    ASR. Keep active user sessions intact using a separate `VOICE_LAB_BUILD_APP`.
 3. Inspect explicit staging: `git status`, `git diff --cached`, `git ls-files`.
@@ -24,16 +24,15 @@ installation on a clean Mac or experimental native-driver acceptance.
 
 ## Prepare a local installer
 
-For the complete Apple Silicon source installer, run `bash install.sh --prepare-only`
-or `make complete-installer`. It downloads SHA-256-pinned runtime/model inputs,
-bundles Python and media dependencies, runs `make verify`, `make build`, and
+For the model-free Apple Silicon source installer, run `bash install.sh --prepare-only`
+or `make app-installer`. It downloads SHA-256-pinned portable Python only, runs `make verify`, `make build`, and
 `make test`, and creates a package with the mandatory default driver. The runtime
 manifest is checked both before packaging and in the expanded package. The command
 prints the output directory and leaves installed apps/audio services intact.
 Without `--prepare-only`, installation requests administrator approval and refuses
 to replace an active Metaxy process. See [installation](install.md).
 
-The following smaller workflow is retained for developer/custom-runtime packages.
+The following workflow is retained for developer/custom-runtime packages.
 
 `make installer` / `make release` builds the app and the default BlackHole-derived
 GPL driver as two components. It does not install them or restart audio services
@@ -50,9 +49,9 @@ not the public binary release default.
 ## Before offering a binary download
 
 - Complete Developer ID signing, hardened runtime/notarization and package signing.
-- Review every supplied ASR binary/model and its redistribution obligations;
-  local runtime discovery is not license clearance. The source-only snapshot
-  deliberately excludes these external binaries/models.
+- Review portable Python and its component licenses/source obligations. Optional
+  custom packages with supplied ASR tools/models require their own review; the
+  default installer and source export exclude those binaries/models.
 - Provide corresponding source and build inputs for the exact app and driver
   binaries, including changes to any redistributable runtime components.
 - Validate install, update, uninstall/rollback on a clean Mac and an authorized

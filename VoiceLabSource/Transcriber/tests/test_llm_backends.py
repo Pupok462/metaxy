@@ -220,11 +220,11 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(item[0] == "GET" for item in self.http.requests))
 
     async def test_subscription_stdin_output_and_api_environment_isolation(self):
-        code = "import os,sys,json; print(json.dumps({'input':sys.stdin.read(),'secret':os.environ.get('OPENAI_API_KEY'),'injected':os.environ.get('VOICE_LAB_LLM_KEY_TEST')}))"
+        code = "import os,sys,json; print(json.dumps({'input':sys.stdin.read(),'secret':os.environ.get('OPENAI_API_KEY'),'injected':os.environ.get('VOICE_LAB_LLM_KEY_TEST'),'no_bytecode':sys.dont_write_bytecode}))"
         with patch.dict(os.environ, {"OPENAI_API_KEY": "must-not-leak", "VOICE_LAB_LLM_KEY_TEST": "also-secret"}):
             response = await BackendClient(self.cli(code)).generate("hello stdin")
         payload = json.loads(response.text)
-        self.assertEqual(payload, {"input": "hello stdin", "secret": None, "injected": None})
+        self.assertEqual(payload, {"input": "hello stdin", "secret": None, "injected": None, "no_bytecode": True})
 
     async def test_cli_file_output_and_literal_shell_characters(self):
         marker = self.root / "must-not-exist"

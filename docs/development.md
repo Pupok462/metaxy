@@ -47,16 +47,15 @@ and use it consistently for build, status and test:
 
 ```sh
 export VOICE_LAB_BUILD_APP=/absolute/scratch/Metaxy.app
-export VOICE_LAB_ASR_RUNTIME_OPTIONAL=1
 make verify
 make build
 make status
 make test
 ```
 
-The optional runtime flag permits offline source/native verification without
-redistributing ASR binaries. For a complete package with the pinned runtime and
-models, use `bash install.sh --prepare-only`; it keeps the running app intact.
+Source builds exclude models unless an ASR runtime is explicitly supplied. For the standard app
+and driver package with portable Python, use `bash install.sh --prepare-only`;
+it keeps the running app intact and downloads no models.
 For a custom runtime, follow [setup](getting-started.md#local-transcription) and
 test it separately. UI fixtures
 run as separate processes. Record graphical UI, live-call, provider and driver

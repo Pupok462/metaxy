@@ -159,7 +159,9 @@ def safe_subprocess_environment() -> dict[str, str]:
     # API bill because a parent happens to have provider keys in its environment.
     names = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE",
              "TMPDIR", "SYSTEMROOT", "USERPROFILE", "CODEX_HOME")
-    return {name: os.environ[name] for name in names if name in os.environ}
+    environment = {name: os.environ[name] for name in names if name in os.environ}
+    environment['PYTHONDONTWRITEBYTECODE'] = '1'
+    return environment
 
 
 async def run_command(argv: tuple[str, ...], stdin: str, cwd: Path, timeout: float) -> str:

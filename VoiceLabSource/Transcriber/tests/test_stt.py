@@ -47,10 +47,10 @@ class STTTests(unittest.TestCase):
         self.assertEqual(response['timing'], 'audio-envelope')
 
     def test_command_file_output_literal_argv_and_key_only_environment(self):
-        config = dict(self.config, arguments=['-c', 'import json,sys,os;open(sys.argv[2],"w").write(json.dumps({"text":sys.argv[3]+":"+os.environ.get("METAXY_STT_KEY","")+":"+str("UNRELATED_SECRET" in os.environ)}))', '{audio_file}', '{output_file}', '$(touch unexpected)'])
+        config = dict(self.config, arguments=['-c', 'import json,sys,os;open(sys.argv[2],"w").write(json.dumps({"text":sys.argv[3]+":"+os.environ.get("METAXY_STT_KEY","")+":"+str("UNRELATED_SECRET" in os.environ)+":"+str(sys.dont_write_bytecode)}))', '{audio_file}', '{output_file}', '$(touch unexpected)'])
         with patch.dict(os.environ, METAXY_STT_KEY='synthetic-key', UNRELATED_SECRET='do-not-inherit'):
             result = self.run_adapter(config)
-        self.assertEqual(result['segments'][0]['text'], '$(touch unexpected):synthetic-key:False')
+        self.assertEqual(result['segments'][0]['text'], '$(touch unexpected):synthetic-key:False:True')
         self.assertFalse((self.root / 'unexpected').exists())
 
     def test_timeout_failure_and_invalid_json_are_errors(self):

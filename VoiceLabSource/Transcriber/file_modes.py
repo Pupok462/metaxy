@@ -232,7 +232,7 @@ def detect_ollama(base="http://127.0.0.1:11434"):
 
 
 def translation_backend(job, processor_config=None):
-    """Explicit backend, configured default, bundled model, then local Ollama."""
+    """BackendConfig dict for the job: explicit, configured default, or local Ollama."""
     choice = job["translation"]
     if choice["provider"] == "backend" and isinstance(choice.get("backend"), dict):
         return choice["backend"]
@@ -244,9 +244,6 @@ def translation_backend(job, processor_config=None):
                 return backend
         except (OSError, ValueError, AttributeError):
             pass
-    import bundled_text
-    if bundled_text.available():
-        return bundled_text.backend()
     model = detect_ollama()
     if model:
         return {"type": "local", "provider": "ollama", "model": model, "protocol": "ollama",
@@ -268,13 +265,6 @@ INPUT: {cues}"""
 
 async def translate_cues(cues, job, backend_dict, credentials=None, emit=lambda *_: None, batch=30):
     from llm_backends import BackendClient, BackendConfig, BackendError
-    import bundled_text
-    if backend_dict.get("provider") == bundled_text.PROVIDER:
-        try:
-            with bundled_text.serve() as (local, keys):
-                return await translate_cues(cues, job, local, keys, emit, batch)
-        except RuntimeError as exc:
-            raise FileModeError(str(exc)) from None
     language = LANGUAGE_NAMES.get(job["target_language"].split("-")[0], job["target_language"])
     try:
         client = BackendClient(BackendConfig.from_dict(backend_dict), credentials)

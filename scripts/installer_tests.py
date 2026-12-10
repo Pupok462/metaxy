@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tarfile
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -23,16 +24,16 @@ class RuntimeTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b'fixture')
             files[name] = assembly.sha(path)
-        self.manifest = {'schema_version': 1, 'profile': 'complete-macos-arm64', 'available': True,
+        self.manifest = {'schema_version': 1, 'profile': 'application-macos-arm64', 'python_available': True, 'models_included': False,
                          'minimum_macos': '15.0', 'files': files}
         self.save()
 
     def save(self):
-        (self.root / 'full-runtime.json').write_text(json.dumps(self.manifest))
+        (self.root / 'app-runtime.json').write_text(json.dumps(self.manifest))
 
-    def test_complete_and_corrupt_model(self):
+    def test_application_runtime_and_corrupt_python(self):
         validate_runtime(self.root)
-        (self.root / 'models/ggml-large-v3-turbo.bin').write_bytes(b'changed')
+        (self.root / 'python/bin/python3').write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'changed'):
             validate_runtime(self.root)
 
@@ -45,11 +46,28 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(assembly.minimum_macos(self.root), '15.0')
         self.assertGreater(assembly.version_tuple('26.0'), assembly.version_tuple('15.10.1'))
 
-    def test_required_model_cannot_be_removed_from_manifest(self):
-        del self.manifest['files']['text/Qwen3-4B-Q4_K_M.gguf']
+    def test_required_python_cannot_be_removed_from_manifest(self):
+        del self.manifest['files']['python/bin/python3']
         self.save()
         with self.assertRaisesRegex(ValueError, 'Incomplete'):
             validate_runtime(self.root)
+
+    def test_even_recorded_model_weights_are_rejected(self):
+        model = self.root / 'python/model.gguf'
+        model.write_bytes(b'weights')
+        self.manifest['files']['python/model.gguf'] = assembly.sha(model)
+        self.save()
+        with self.assertRaisesRegex(ValueError, 'Model weights'):
+            validate_runtime(self.root)
+
+    def test_default_build_does_not_discover_local_models(self):
+        destination = self.root / 'default-runtime'
+        environment = {'PATH': '/usr/bin:/bin', 'PYTHONDONTWRITEBYTECODE': '1'}
+        assembly.subprocess.run([sys.executable,
+            str(assembly.ROOT / 'scripts/prepare_transcriber_runtime.py'), str(destination)],
+            env=environment, capture_output=True, text=True, check=True)
+        self.assertFalse(json.loads((destination / 'runtime.json').read_text())['available'])
+        self.assertEqual(set(p.name for p in destination.iterdir()), {'runtime.json'})
 
     def test_unrecorded_file_is_rejected(self):
         (self.root / 'extra').write_text('unexpected')

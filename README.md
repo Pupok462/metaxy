@@ -9,9 +9,9 @@ Metaxy translates the other person's speech into your headphones or captions, an
 ![Metaxy floating controls and settings](docs/assets/metaxy-interface.png)
 *Native interface in a synthetic demonstration. No real call or personal data; the preview uses Reduce Transparency material.*
 
-**Early development · Apple Silicon · macOS 26+ · GPLv3**
+**Early development · Apple Silicon · macOS 15+ · GPLv3**
 
-The source installer builds Metaxy on your Mac and includes the virtual microphone, Python, speech and translation models. There is **no signed, notarized public binary download yet**. See the [installation details](docs/install.md) and [release status](docs/release.md).
+The source installer builds Metaxy on your Mac and includes the virtual microphone and service Python. It does not download models or inference engines. Connect your own local or remote provider. There is **no signed, notarized public binary download yet**. See the [installation details](docs/install.md) and [release status](docs/release.md).
 
 ## What you can do
 
@@ -32,7 +32,7 @@ From a downloaded or cloned source checkout, run one command:
 bash install.sh
 ```
 
-**Apple Silicon · macOS 26+ · 8 GB RAM minimum (16 GB recommended) · 35 GB free disk.** Building requires macOS SDK 26+; the script opens Apple's tools installer if missing and explains when an update is needed. It installs Homebrew build dependencies, verifies downloads, builds/tests Metaxy, and creates a package containing the app, driver and all baseline models. About 4.3 GB of models are downloaded. No Python or Ollama setup is required. Source installation does not require a paid Apple Developer account.
+**Apple Silicon · macOS 15+ target · 3 GB free build space.** Building requires macOS SDK 26+; the script opens Apple's tools installer if missing and explains when an update is needed. It verifies portable Python, builds/tests Metaxy, and creates a package containing the app and driver. Python is a small service dependency, not a model runtime; no Homebrew, Ollama, FFmpeg or model installation is performed. Source installation does not require a paid Apple Developer account. Runtime compatibility before macOS 26 has not yet been tested.
 
 macOS asks for an administrator password and permissions. Restart after installing the audio driver. The installer refuses to replace a running Metaxy. Use `bash install.sh --prepare-only` to produce a package without installing it. [Full procedure, offline features and limitations →](docs/install.md)
 
@@ -42,6 +42,10 @@ macOS asks for an administrator password and permissions. Restart after installi
 4. Start a session from Orbiz and check **Call readiness** before a conversation. Enable recording only with participants' consent.
 
 [Detailed setup and troubleshooting →](docs/getting-started.md) · [Быстрый старт на русском →](docs/quick-start.ru.md)
+
+## Choose your models
+
+Metaxy connects to supported local and remote APIs. Add your endpoint, model and optional credentials in **Models / Connections**. You install and run local model servers yourself; nothing is downloaded in the background. Optional local ASR, speaker separation and video conversion need separately configured tools. See [optional features](docs/install.md#optional-features).
 
 ## Questions people ask
 

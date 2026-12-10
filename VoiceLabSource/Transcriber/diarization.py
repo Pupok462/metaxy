@@ -159,7 +159,7 @@ class Engine:
             raise ModelsMissing('Программа разделения голосов не найдена.')
         if self.adapter == 'sherpaONNX' and (not os.access(self.legacy.DIARIZE, os.X_OK) or
                                              not all(Path(p).is_file() for p in (self.segmentation, self.embedding))):
-            raise ModelsMissing('Модели или программа разделения голосов отсутствуют. Проверь установку Metaxy.')
+            raise ModelsMissing('Установи модели и программу разделения голосов отдельно и укажи их в настройках подключения.')
         # Conversion is a disposable copy: capture clock maps still reference path.
         fd, temporary = tempfile.mkstemp(prefix='diarization-', suffix='.16k.wav', dir=work)
         os.close(fd)
