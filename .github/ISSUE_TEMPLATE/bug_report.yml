@@ -1,0 +1,46 @@
+name: Bug report / Ошибка
+description: Report a reproducible problem with Metaxy.
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "English and Russian are welcome. Use synthetic examples; never include keys, recordings or private transcripts. Security issue? Use SECURITY.md."
+  - type: input
+    id: version
+    attributes:
+      label: Metaxy version and build
+      placeholder: "0.14.7 (114), built from source"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: macOS and Mac chip
+      placeholder: "macOS version; Apple M-series chip"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include call app, route and provider name if relevant; no credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted diagnostics or screenshots
+      description: Review every attachment for private information before submitting.

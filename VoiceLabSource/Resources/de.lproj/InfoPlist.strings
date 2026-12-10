@@ -1,0 +1,4 @@
+/* System permission descriptions follow the macOS app language. */
+"NSMicrophoneUsageDescription" = "Übersetzen Sie Ihre Rede für Ihren Gesprächspartner, wenn der Zwei-Wege-Modus aktiviert ist.";
+"NSAudioCaptureUsageDescription" = "Übertragen Sie den Ton der ausgewählten Anwendung auf Kopfhörer oder Lautsprecher.";
+"NSScreenCaptureUsageDescription" = "Erfassen Sie den Ton der ausgewählten Simultanübersetzungsanwendung.";

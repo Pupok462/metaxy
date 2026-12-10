@@ -1,0 +1,8 @@
+{
+  "meaning": "Current CPU method source pins; compiled and offline tested, native validation NOT_RUN. Historical TestedDerivedSources remains unchanged.",
+  "files": {
+    "NativeLatencyTimedGuard.cpp": "a349d7f52c85f19f14ff4d4ec7cfa31d560d79eaeb1930da3bfde9b0dd84c94d",
+    "ProbeHALQA.hpp": "d2dbb4b98c7206a7d2d103d5c48db21c52e6e13c053440d22b8d9227098c60ad",
+    "MatchedGuard.hpp": "7007b7886479bd18f1d7b83f1c22a595ba16fb9a1dda6d0f3e70837cc469fe0e"
+  }
+}

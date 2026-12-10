@@ -1,0 +1,45 @@
+name: Metaxy build and offline tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Verify public source and audio provenance
+        run: |
+          python3 scripts/public_source.py check
+          python3 scripts/localization_audit.py
+          python3 -m unittest discover -s scripts -p '*_tests.py' -q
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      # CI verifies source/native UI without redistributing locally supplied ASR binaries.
+      VOICE_LAB_ASR_RUNTIME_OPTIONAL: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Verify publication boundary
+        run: make verify
+      - name: Check Apple Silicon and toolchain
+        run: |
+          test "$(uname -m)" = arm64
+          swift --version
+          xcodebuild -version
+      - name: Build and run offline self-tests
+        env:
+          VOICE_LAB_BUILD_JOBS: 3
+        run: make build
+      - name: Test the bundled folder pipeline
+        run: make test
+      - name: Verify local installer and matching source archives
+        run: python3 scripts/package_installer.py

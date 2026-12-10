@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "copyright": "Copyright (c) 2026 Vladimir Novikov.",
+  "licenseDecision": "GPL-3.0-only; see repository LICENSE",
+  "thirdPartyCodeImported": false,
+  "formalCleanRoomClaim": false,
+  "inputs": [
+    {
+      "source": "owner specification docs/own-driver/",
+      "use": "requirements and identities; no implementation imported"
+    },
+    {
+      "source": "Apple macOS SDK headers and official documentation; URLs in PROVENANCE.md",
+      "use": "API signatures, constants, ABI only; no sample source imported"
+    }
+  ],
+  "files": [
+    {
+      "pattern": "*.md",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "*.py",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "include/*.hpp",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "src/*.cpp",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "tests/*.cpp",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "tests/*.py",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "tools/*.py",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "tools/*.cpp",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "tools/*.mm",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "resources/*.plist",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "resources/*.json",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "qa/*.py",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "qa/*.cpp",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "qa/*.hpp",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "qa/*.md",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "qa/*.json",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "qa/coverage-revision-03/*.md",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "tools/lifecycle/*.py",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "tools/lifecycle/*.cpp",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "tools/lifecycle/*.mm",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    },
+    {
+      "pattern": "tools/lifecycle/*.md",
+      "origin": "original implementation for this task",
+      "license": "GPL-3.0-only"
+    }
+  ]
+}

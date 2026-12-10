@@ -1,0 +1,104 @@
+# Changelog
+
+## 0.14.7 (115) — public-source preparation
+
+- Added user-focused English and Russian setup guides, a synthetic interface preview, issue forms and contributor guidance.
+- Licensed the project under GPL-3.0-only, preserved upstream attribution and replaced undocumented audio fixtures with reproducible synthetic inputs and SHA-256 provenance.
+- Added publication checks and matching application source/license sidecars to local installer packaging. No signed, notarized public binary is available yet.
+- Added shared development rules, EditorConfig, unique build numbering and `make status`; `make test` rejects stale build inputs.
+
+## 0.14.7 (114) — files: transcript, translation, subtitles, dubbing
+
+- Drop a voice message or video on Orbiz, or choose «Голосовое или видео…» in recording settings, and pick a mode: labelled transcript, text translation, spoken translation, subtitles or multi-voice translation.
+- Translation runs on a local Ollama model or the configured text model; dubbing uses Apple system voices, a configured local voice command, or OpenAI/ElevenLabs with your key. Each speaker gets a distinct voice, fitted to the original timing over the lowered original sound.
+- Subtitles are saved as SRT and VTT in the original language, the translation or both, plus one video whose subtitle track you switch on and off in the player. Multi-voice translation puts the translated subtitles as a track inside the same dubbed video, so there is one file instead of two. Burning subtitles into the picture lives under «Дополнительно», for Telegram and social networks that ignore a subtitle track. Results appear in the recording's «Материалы» folder, which opens when processing finishes.
+- The transcript and materials stay available when translation or dubbing fails; the reason is shown in processing status.
+- Each file type opens its own page on the Orbiz glass: «Голосовое сообщение» (labelled transcript, text translation, spoken translation, one voice) and «Видео» (labelled transcript, subtitles, multi-voice translation, subtitle language). «Перевести на», «Голоса», «Субтитры» and «Дополнительно» open their own pages with «‹ Назад», like the rest of settings; choices are remembered per type, and «Другой файл» offers only files of that type.
+- While a file is dragged over Orbiz the orb leans toward it and a glass caption says whether it can be dropped; this also works when the orb is docked at a screen edge. The caption sits above or below the orb so the dragged file's image does not cover it, and never over an open panel.
+- A dropped file counts as done once its translation, subtitles or dub are written, even when the optional review model is not configured.
+
+## 0.14.7 (112) — physical device settings
+
+- Keep Devices limited to Microphone and Sound even when the experimental native driver is installed; preserve the selected call driver.
+- Cover native, legacy, both and missing-driver inventories in the native device-settings scenario.
+
+## 0.14.7 (111) — integrated local version
+
+- Integrated first launch, unified model connections and device settings, compact recording controls and retention, attached hints, hover animations and stable orb dragging.
+- Combined independent speech recognition and diarization with validated reconciliation, clean text and review; original recordings and completed results remain available when a later stage fails.
+- Removed unused interface components and the remaining unused caption example.
+- Fixed the test runner for application paths containing spaces. Native driver acceptance remains a separate ongoing task.
+
+## 0.14.7 (110) — Metaxy
+
+- Renamed the application from Between to Metaxy (μεταξύ, "between"): bundle name, menus, titles, localization in ten languages, installers, driver folders, docs and CI.
+- The virtual microphone now presents itself as Metaxy after the driver is reinstalled; its UID `Between_UID`, `audio.between.*` identifiers, factory symbols and installed `.driver` names are unchanged, so saved routes and the installed driver keep working.
+- The app bundle identifier and Application Support, keychain and preference storage are unchanged.
+- Named the future speech-translation models Eidos and recorded Koine as the project direction in the README.
+
+## 0.14.7 (108) — Between and inline caption history
+
+- Renamed the application to Between while preserving its existing bundle identity and saved preferences.
+- Clicking recorded captions opens scrollable full-text history in the same transparent stack; «К эфиру» resumes live captions.
+- Integrated the compact meeting processing controls, original recording import and readable translation exports.
+
+## 0.14.7 (107) — captions attach around the orb
+
+- Captions keep the contact chosen anywhere around the orb instead of returning to a fixed side after release.
+- The attachment follows orb movement and menu expansion, adapts to disappearing caption rows and display edges, and survives relaunch.
+
+## 0.14.7 (106) — caption docking and compact settings home
+
+- Removed the logo, application name and slogan block from settings; the list opens directly with devices.
+- Captions settle beside the visible expanded wheel after reattachment; an invisible legacy preview no longer pushes their destination away. Native drag checks cover both overlap and edge capture with an off-centre grab.
+
+## 0.14.7 (105) — Между, meeting processing and native controls
+
+- Unified the Между name, shared two-voice mark, blue and black icon assets, and a speech gesture that settles when the user's phrase ends.
+- Group dragging works from buttons, switches and wheel sectors while short clicks, sliders and text selection retain their normal behavior; captions reattach with settings open.
+- Language selectors are smaller and all seven keyboard bindings fit in the attached settings panel.
+- Notifications appear under the notch with a calm neutral palette and open their context by clicking the capsule.
+- Meeting processing exposes six saved backend profiles, automatic or manual start, retry and reprocessing while preserving original audio and translations.
+
+## 0.14.7 (104) — attached panels and compact language cards
+
+- Captions reconnect when their visible rounded edge approaches Orbiz, including from the opposite side of the original dock.
+- Attached panels trail group movement with a bounded spring and settle after release; free panel borders also drag the group while interactive controls retain their gestures.
+- The language picker uses compact cards for the two speakers, with searchable choices and an explicit swap action.
+- Wheel actions have clearer symbols, state indicators and short connected hover labels that fit the available screen space.
+
+## 0.14.7 (103) — unified local version
+
+- Consolidated the completed local developments in the canonical `VoiceLabSource` tree and one `VoiceLab.app` build.
+- Conversation languages have separate searchable pickers; captions can detach and rejoin, and attached controls move together.
+- Translation models can reconnect without replacing the recording session; WebSocket recovery and direct problem navigation are included.
+- The inner Orbiz mark turns blue for enabled outgoing translation and responds only to the user's microphone; redundant outer activity rings are removed.
+- Bundled meeting processing keeps original audio, translated audio, live text, transcription and workflow results in one meeting folder, with history, processing settings and explicit reprocessing.
+
+## 0.14.7 (101) — calmer jelly, natural tear-off
+
+- Jelly response reduced by about a third.
+- Tear-off and docking are one liquid union of a wall mound and a drop (`OrbMeniscus.swift`): the mound drains, the neck thins and snaps, the drop ends as an exact circle. One glass lens lives through the whole move.
+- The mark no longer has its own 0.18 s pose animation, so it cannot lag behind the glass on a fast release.
+
+## 0.14.7 (98) — soft Orbiz
+
+- The docked Orbiz and the free drop behave like jelly: hover swells with a soft overshoot, the crown leans toward the pointer, dragging leaves a tail that swings and rests round.
+- Paint, mark and click contour share one physics pose (`OrbJelly.swift`); its display link sleeps at rest. Reduce Motion keeps the still shape.
+
+## 0.14.7 (97) — repository consolidation
+
+- Canonical source-only tree, build/test/release commands, publication allowlist, CI and developer documentation.
+- Release packaging no longer includes historical benchmark results or personal call materials. Build caches are temporary by default.
+- Preserved the existing application identity, provider configuration, and audio logic.
+
+## 0.14.7 (96) — Orbiz stability
+
+- Removed the duplicate circular hover layer from the hub, preserving the single shared glass surface.
+- Constrained the logo, maximum speech pulse and recording indicator to the visible glass at screen edges and corners.
+- Added 40 edge/corner regression assertions; local signed build passed 4,164 assertions.
+
+## 0.14.7 (95) — Orbit identity
+
+- Original Orbit logo, unified app and menu-bar icons, and voice-reactive central mark.
+- Consolidated earlier 0.14.7 improvements including session language setup, ten interface languages, navigation, consent, shortcuts, recordings and automatic call review.

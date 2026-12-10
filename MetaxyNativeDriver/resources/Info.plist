@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleExecutable</key><string>BetweenNative</string>
+<key>CFBundleIdentifier</key><string>audio.between.VirtualMicrophone.Native</string>
+<key>CFBundleName</key><string>Metaxy</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleIconFile</key><string>Metaxy.icns</string>
+<key>CFPlugInDynamicRegistration</key><false/>
+<key>CFPlugInFactories</key><dict><key>A3D4C121-BC5E-4E0F-92AD-968BF709C6A1</key><string>BetweenNativeFactory</string></dict>
+<key>CFPlugInTypes</key><dict><key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key><array><string>A3D4C121-BC5E-4E0F-92AD-968BF709C6A1</string></array></dict>
+<key>NSHumanReadableCopyright</key><string>Copyright 2026 Vladimir Novikov. All rights reserved.</string>
+</dict></plist>

@@ -1,0 +1,6 @@
+version: 1
+targets:
+  - claude-code
+  - codex-cli
+features:
+  - rules

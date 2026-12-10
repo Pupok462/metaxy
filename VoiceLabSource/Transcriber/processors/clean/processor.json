@@ -1,0 +1,6 @@
+{
+  "id": "clean", "name": "Причесать", "trigger": "auto", "after": null,
+  "base": {"processor": "reconcile", "file": "reconcile.json"},
+  "backend": "default", "prompt": {"file": "clean-v1.txt", "version": "clean-v1"},
+  "outputs": [{"file": "clean.json", "format": "json"}]
+}

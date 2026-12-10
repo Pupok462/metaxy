@@ -1,0 +1,17 @@
+* text=auto
+*.swift text eol=lf
+*.sh text eol=lf
+*.command text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.svg text eol=lf
+*.pcm binary
+*.wav binary
+*.png binary
+*.icns binary
+
+# Preserve upstream formatting and exact license text.
+/MetaxyDriver/upstream/BlackHole.c -whitespace
+/LICENSE -whitespace
+/MetaxyDriver/LICENSE -whitespace

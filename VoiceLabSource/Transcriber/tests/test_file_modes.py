@@ -1,0 +1,180 @@
+"""Dropped-file modes: cues, subtitles, translation contract, dub placement and mixing."""
+import array
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+import wave
+
+import file_modes as fm
+
+
+def tone(seconds, rate=fm.RATE, value=4000):
+    return array.array("h", [value if (i // 40) % 2 else -value for i in range(int(seconds * rate))])
+
+
+class CueTests(unittest.TestCase):
+    def test_long_segment_splits_by_voiced_spans(self):
+        text = "Первое предложение довольно короткое. " + "Второе предложение заметно длиннее и содержит много слов подряд, " * 3 + "конец."
+        segment = {"id": "s-1", "start_ms": 0, "end_ms": 60000, "speaker_id": "a", "text": text,
+                   "spans": [(0, 4000), (50000, 60000)]}
+        cues = fm.make_cues([segment])
+        self.assertGreater(len(cues), 2)
+        self.assertTrue(all(len(c["text"]) <= fm.MAX_CUE_CHARS for c in cues))
+        # Silence between 4 s and 50 s carries no text.
+        self.assertFalse(any(5000 < c["start_ms"] < 49000 for c in cues))
+        self.assertEqual(" ".join(c["text"] for c in cues).split(), text.split())
+        self.assertTrue(all(a["end_ms"] <= b["start_ms"] for a, b in zip(cues, cues[1:])))
+
+    def test_srt_and_vtt_format(self):
+        cues = [{"id": "x", "start_ms": 3723004, "end_ms": 3724500, "speaker_id": "a", "text": "hi"}]
+        self.assertEqual(fm.srt(cues, {"x": "Привет"}), "1\n01:02:03,004 --> 01:02:04,500\nПривет\n")
+        self.assertTrue(fm.vtt(cues, {"x": "Привет"}).startswith("WEBVTT\n\n01:02:03.004 --> 01:02:04.500\nПривет"))
+
+    def test_job_validation(self):
+        self.assertIsNone(fm.read_job(Path(tempfile.gettempdir()) / "missing-session"))
+        with self.assertRaises(fm.FileModeError):
+            fm.validate_job({"schema_version": 1, "modes": ["dub"]})
+        with self.assertRaises(fm.FileModeError):
+            fm.validate_job({"schema_version": 1, "modes": ["explode"]})
+        job = fm.validate_job({"schema_version": 1, "modes": ["subtitles", "translate"], "target_language": "en",
+                               "subtitles": {"language": "source"}})
+        self.assertEqual(job["modes"], ["translate", "subtitles"])
+        self.assertEqual(job["voice"]["provider"], "auto")
+        # Source-language subtitles need no target language.
+        fm.validate_job({"schema_version": 1, "modes": ["subtitles"], "subtitles": {"language": "source"}})
+
+    def test_place_never_overlaps_and_speeds_up(self):
+        cues = [{"id": "a", "start_ms": 0}, {"id": "b", "start_ms": 1000}]
+        track, report = fm.place(cues, {"a": tone(2.0), "b": tone(0.5)}, 3000)
+        self.assertGreater(report[0]["speedup"], 1.5)
+        self.assertGreaterEqual(report[1]["late_ms"], 0)
+        self.assertGreaterEqual(len(track), 3 * fm.RATE)
+
+
+class RunTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="file-modes-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        fm.write_wav(self.root / "incoming-original.wav", tone(4.0))
+        subprocess.run([fm._ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:r=10",
+                        "-i", str(self.root / "incoming-original.wav"), "-shortest", "-c:v", "libx264",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", str(self.root / "original.mp4")], check=True)
+        (self.root / "manifest.json").write_text(json.dumps({
+            "schema_version": 1, "session_id": "s", "duration_ms": 4000, "incoming_language": "ru",
+            "original_import": {"file": "original.mp4", "name": "Клип.mp4"},
+            "tracks": [{"id": "incoming-original", "file": "incoming-original.wav"}]}))
+        (self.root / "transcript.json").write_text(json.dumps({
+            "schema_version": 1, "session_id": "s",
+            "speakers": [{"id": "p1", "label": "Собеседник 1"}, {"id": "p2", "label": "Собеседник 2"}],
+            "segments": [{"id": "incoming-original-1", "start_ms": 100, "end_ms": 1800, "speaker_id": "p1", "text": "Привет. Как дела?"},
+                         {"id": "incoming-original-2", "start_ms": 2200, "end_ms": 3900, "speaker_id": "p2", "text": "Хорошо!"}]},
+            ensure_ascii=False))
+        self.calls = []
+
+    async def translate(self, cues, job, backend, credentials=None, emit=None):
+        self.calls.append(backend["provider"])
+        return {c["id"]: "EN " + c["text"] for c in cues}
+
+    def synthesizer(self, job, speakers, references, credentials):
+        test = self
+        class Fake:
+            def __init__(self):
+                test.speakers = speakers
+            def describe(self):
+                return {"provider": "fake"}
+            def __call__(self, text, speaker, work):
+                return tone(0.6 if speaker == "p1" else 0.4)
+        return Fake()
+
+    def job(self, **job):
+        (self.root / "file-job.json").write_text(json.dumps(dict({"schema_version": 1}, **job)))
+
+    def run_job(self):
+        backend = {"type": "local", "provider": "fake", "model": "m", "protocol": "ollama", "base_url": "http://127.0.0.1:1"}
+        path = self.root / "processors.json"
+        path.write_text(json.dumps({"schema_version": 1, "default_backend": "x", "backends": {"x": backend}}))
+        return fm.run(self.root, translate=self.translate, synthesizer=self.synthesizer, processor_config=path)
+
+    def test_no_job_is_a_noop(self):
+        self.assertIsNone(fm.run(self.root))
+        self.assertFalse((self.root / "Материалы").exists())
+
+    def test_video_subtitles_and_dub(self):
+        self.job(modes=["translate", "subtitles", "dub"], target_language="en", subtitles={"language": "both"})
+        produced = self.run_job()
+        materials = self.root / "Материалы"
+        for name in ("Перевод.en.md", "Субтитры.ru.srt", "Субтитры.en.srt", "Клип · озвучка en.mp4", "Только голос.en.wav"):
+            self.assertIn(name, produced)
+            self.assertTrue((materials / name).is_file(), name)
+        self.assertIn("EN Привет.", (materials / "Субтитры.en.srt").read_text())
+        self.assertEqual(self.speakers, ["p1", "p2"])
+        # One video only: the subtitles live inside the dubbed file, no separate subtitles mp4.
+        self.assertNotIn("Клип · субтитры en.mp4", produced)
+        self.assertFalse((materials / "Клип · субтитры en.mp4").exists())
+        dubbed = subprocess.run([fm._ffmpeg(), "-hide_banner", "-i", str(materials / "Клип · озвучка en.mp4")],
+                                capture_output=True, text=True).stderr
+        self.assertIn("Video:", dubbed)
+        self.assertIn("Audio:", dubbed)
+        self.assertIn("Subtitle: mov_text", dubbed)
+        self.assertTrue(json.loads((materials / ".file-modes.json").read_text())["video"])
+        # Translation is cached per cues/backend/target: a rerun does not translate again.
+        self.run_job()
+        self.assertEqual(self.calls, ["fake"])
+        self.assertTrue((self.root / "original.mp4").is_file())
+
+    def test_subtitles_only_video_keeps_separate_mp4(self):
+        self.job(modes=["translate", "subtitles"], target_language="en", subtitles={"language": "target"})
+        produced = self.run_job()
+        self.assertIn("Клип · субтитры en.mp4", produced)
+
+    def test_multivoice_dub_muxes_subtitles_into_dubbed_video(self):
+        self.job(modes=["translate", "dub"], target_language="en", subtitles={"language": "target", "burn": True})
+        real, calls = fm.mux_subtitles, []
+        def spy(original, subtitle, target, language, burn):
+            calls.append((Path(original).name, Path(subtitle).name, language, burn))
+            return real(original, subtitle, target, language, burn)
+        fm.mux_subtitles = spy
+        self.addCleanup(setattr, fm, "mux_subtitles", real)
+        produced = self.run_job()
+        materials = self.root / "Материалы"
+        self.assertEqual(calls, [("out.mp4", "Субтитры.en.srt", "en", True)])
+        self.assertEqual([n for n in produced if n.endswith(".mp4")], ["Клип · озвучка en.mp4"])
+        self.assertIn("Субтитры.en.srt", produced)
+        self.assertEqual(produced.count("Субтитры.en.vtt"), 1)
+        self.assertTrue((materials / "Субтитры.en.srt").is_file())
+        self.assertEqual(json.loads((materials / ".file-modes.json").read_text())["dub"]["subtitles"], "burned")
+
+    def test_dub_survives_failed_subtitle_mux(self):
+        self.job(modes=["translate", "dub"], target_language="en", subtitles={"language": "target", "burn": False})
+        real = fm.mux_subtitles
+        def broken(*args):
+            raise RuntimeError("boom")
+        fm.mux_subtitles = broken
+        self.addCleanup(setattr, fm, "mux_subtitles", real)
+        produced = self.run_job()
+        self.assertIn("Клип · озвучка en.mp4", produced)
+        self.assertEqual(json.loads((self.root / "Материалы" / ".file-modes.json").read_text())["dub"]["subtitles"], "missing")
+
+    def test_audio_only_dub_and_source_subtitles(self):
+        manifest = json.loads((self.root / "manifest.json").read_text())
+        manifest["original_import"] = {"file": "incoming-original.wav", "name": "Голосовое.ogg"}
+        (self.root / "manifest.json").write_text(json.dumps(manifest))
+        self.job(modes=["subtitles", "dub"], target_language="de", subtitles={"language": "source"})
+        produced = self.run_job()
+        self.assertIn("Голосовое · озвучка de.m4a", produced)
+        self.assertIn("Субтитры.ru.srt", produced)
+        self.assertFalse(any(name.endswith(".mp4") for name in produced))
+        with wave.open(str(self.root / "Материалы" / "Только голос.de.wav")) as voice:
+            self.assertGreaterEqual(voice.getnframes(), 4 * fm.RATE)
+
+    def test_translation_requires_a_provider(self):
+        self.job(modes=["translate"], target_language="en", translation={"provider": "none"})
+        with self.assertRaises(fm.FileModeError):
+            fm.run(self.root, translate=self.translate, synthesizer=self.synthesizer)
+
+
+if __name__ == "__main__":
+    unittest.main()

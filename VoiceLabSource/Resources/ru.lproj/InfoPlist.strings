@@ -1,0 +1,4 @@
+/* System permission descriptions follow the macOS app language. */
+"NSMicrophoneUsageDescription" = "Переводить твою речь для собеседника при включении двустороннего режима.";
+"NSAudioCaptureUsageDescription" = "Переводить звук выбранного приложения в наушники или динамики.";
+"NSScreenCaptureUsageDescription" = "Захватывать звук выбранного приложения для синхронного перевода.";

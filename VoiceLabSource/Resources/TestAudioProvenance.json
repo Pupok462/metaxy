@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "license": "GPL-3.0-only",
+  "generator": "scripts/generate_test_audio.py",
+  "engine": "eSpeak NG 1.52.0 (GPL-3.0-or-later; not bundled)",
+  "resampler": "ffmpeg version 7.1 Copyright (c) 2000-2024 the FFmpeg developers",
+  "format": "mono signed 16-bit little-endian; WAV is canonical PCM",
+  "fixtures": [
+    {
+      "file": "ProviderSmoke-ru.pcm",
+      "origin": "eSpeak NG 1.52.0; neutral original text",
+      "voice": "ru",
+      "speed": 155,
+      "pitch": 50,
+      "amplitude": 90,
+      "text": "Можете объяснить, почему вы выбрали эту архитектуру?",
+      "sampleRate": 24000,
+      "durationSeconds": 3.2527083333333335,
+      "sha256": "d1d1b74de20b67104fb479a9d356ed597e19914e2b67dc4e0b5b286b4d479a49"
+    },
+    {
+      "file": "ProviderSmoke-en.pcm",
+      "origin": "eSpeak NG 1.52.0; neutral original text",
+      "voice": "en-us",
+      "speed": 155,
+      "pitch": 50,
+      "amplitude": 90,
+      "text": "Could you explain why you chose this architecture?",
+      "sampleRate": 24000,
+      "durationSeconds": 3.10325,
+      "sha256": "ee7273e51f8aae662fc8a3a8df6c152533221206ff49fb6875257ca179314ca0"
+    },
+    {
+      "file": "Monologue-ru.pcm",
+      "origin": "eSpeak NG 1.52.0; neutral original text",
+      "voice": "ru",
+      "speed": 155,
+      "pitch": 50,
+      "amplitude": 90,
+      "text": "В январе мы начинаем учебный проект. Это вымышленный рассказ для проверки перевода речи. Здесь нет настоящих имён, встреч или личной информации. Сначала команда обсуждает задачу и выбирает простую архитектуру. Один компонент получает данные, другой проверяет их, а третий показывает результат. Важно сохранить исходный материал и отдельно записать все изменения. Если возникает ошибка, нужно объяснить причину и предложить понятный следующий шаг. В четверг мы проводим небольшую проверку. Каждый участник задаёт вопрос и получает время для ответа. Мы сравниваем несколько вариантов, измеряем задержку и проверяем, что длинные предложения не теряют смысл. Затем делаем паузу, пересматриваем план и продолжаем работу. Никто не обязан соглашаться с первым предложением. Полезно сначала уточнить ограничения и только потом выбирать решение. Для этой проверки достаточно обычной синтетической речи. Она не изображает голос конкретного человека и не содержит запись разговора. Мы проверяем начало, середину и конец сообщения. В конце нужно убедиться, что последняя фраза тоже переведена полностью. В сентябре команда возвращается к результатам учебного проекта и обсуждает, какие изменения стоит сохранить. Это завершение вымышленного рассказа.",
+      "sampleRate": 24000,
+      "durationSeconds": 76.30525,
+      "sha256": "e616fbb0b8d2a4c0f50ba7f6ea6f3479519798e2e80f0131997ef960016e75a2"
+    },
+    {
+      "file": "SwitchSmoke.wav",
+      "origin": "eSpeak NG 1.52.0; neutral original text",
+      "voice": "ru",
+      "speed": 155,
+      "pitch": 50,
+      "amplitude": 90,
+      "text": "Можете объяснить, почему вы выбрали эту архитектуру?",
+      "sampleRate": 24000,
+      "durationSeconds": 3.2527083333333335,
+      "sha256": "9b726c24bc2392226f7b8779f90f4593a2b567a8a475413d320f58266f5c46bb"
+    },
+    {
+      "file": "drop-on.wav",
+      "origin": "original mathematical sine tones; no sampled recording",
+      "sampleRate": 48000,
+      "durationSeconds": 0.16,
+      "sha256": "f82f3f499be692c00a8b026dd5eb7c42f83ceccc085e4e902eb38b90465979b5"
+    },
+    {
+      "file": "drop-off.wav",
+      "origin": "original mathematical sine tones; no sampled recording",
+      "sampleRate": 48000,
+      "durationSeconds": 0.16,
+      "sha256": "65be768b07b1d7cf32b17872b80102df9cfe4fee178792aa2b5cddddb27ee75b"
+    }
+  ]
+}

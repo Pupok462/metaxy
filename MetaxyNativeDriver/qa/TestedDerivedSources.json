@@ -1,0 +1,9 @@
+{
+  "meaning": "Historical tested source bytes, not expected binary hashes after a fresh build. Derivation anchors fail closed on incompatible canonical source.",
+  "files": {
+    "NativeSuiteLongTimedGuard.cpp": "7140f6c1b4f53fca0784aa13c046678d6d25b8efd9242891783639a36a0bd21d",
+    "NativeLatencyTimedGuard.cpp": "fcee66092f0fefe007eb7e7198e43251930ad954da6c08e23de4d8858d133090",
+    "NativeInventoryWatch.cpp": "44eba63767921d1d740be440ea88f1c44ff5d64e6f51f57b04a8aaee9e1f24b8",
+    "ProbeHALQA.hpp": "3913f8e7b63fb991ab36a50d1ee0cfc3dd293e9dcdcf320f69761d7aff53338e"
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "id": "review", "name": "Разбор", "trigger": "auto", "after": "clean",
+  "backend": "default", "prompt": {"file": "review-v1.txt", "version": "review-v2"},
+  "outputs": [{"file": "review.json", "format": "json"}]
+}

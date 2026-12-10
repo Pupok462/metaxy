@@ -1,0 +1,5 @@
+{
+  "id": "reconcile", "name": "Сверка голосов и спорных слов", "trigger": "auto", "after": null,
+  "backend": "default", "prompt": {"file": "reconcile-v1.txt", "version": "reconcile-v1"},
+  "outputs": [{"file": "reconcile.json", "format": "json"}]
+}

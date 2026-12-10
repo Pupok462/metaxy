@@ -1,0 +1,4 @@
+/* System permission descriptions follow the macOS app language. */
+"NSMicrophoneUsageDescription" = "双方向モードがオンになっている場合は、対話者に代わって音声を翻訳します。";
+"NSAudioCaptureUsageDescription" = "選択したアプリケーションのサウンドをヘッドフォンまたはスピーカーに転送します。";
+"NSScreenCaptureUsageDescription" = "選択した同時翻訳アプリケーションの音声をキャプチャします。";

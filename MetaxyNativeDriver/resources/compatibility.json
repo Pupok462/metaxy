@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "driverVersion": "1.0.0",
+  "driverBuild": 1,
+  "bundleID": "audio.between.VirtualMicrophone.Native",
+  "packageID": "audio.between.VirtualMicrophone.Native.pkg",
+  "deviceUID": "audio.between.virtual-microphone.native.v1",
+  "modelUID": "audio.between.virtual-microphone.native.model.v1",
+  "factoryUUID": "A3D4C121-BC5E-4E0F-92AD-968BF709C6A1",
+  "format": {
+    "rate": 48000,
+    "channels": 2,
+    "bitsPerChannel": 32,
+    "bytesPerFrame": 8,
+    "interleaved": true,
+    "encoding": "native Float32 packed"
+  },
+  "architectures": [
+    "arm64"
+  ],
+  "deploymentTarget": "15.0",
+  "nativeValidatedOS": [],
+  "releaseDefault": false,
+  "legacyUIDPreserved": "Between_UID",
+  "appProtocol": "public HAL UID/capabilities, no linked implementation",
+  "nativeSchedule": "ReadInput T maps source T; native schedule regression and soak required per OS",
+  "appIntegrationVersion": "0.14.7 build 110; local offline tests only",
+  "maxFrames": 4096,
+  "retentionFrames": 16384,
+  "zeroTimestampPeriod": 16384,
+  "inputLatencyFrames": 0
+}

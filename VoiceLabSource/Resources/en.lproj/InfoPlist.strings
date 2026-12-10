@@ -1,0 +1,4 @@
+/* System permission descriptions follow the macOS app language. */
+"NSMicrophoneUsageDescription" = "Translate your speech for your interlocutor when two-way mode is turned on.";
+"NSAudioCaptureUsageDescription" = "Transfer the sound of the selected application to headphones or speakers.";
+"NSScreenCaptureUsageDescription" = "Capture the sound of the selected simultaneous translation application.";

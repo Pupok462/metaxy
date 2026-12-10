@@ -1,0 +1,4 @@
+/* System permission descriptions follow the macOS app language. */
+"NSMicrophoneUsageDescription" = "当双向模式打开时，为对话者翻译您的语音。";
+"NSAudioCaptureUsageDescription" = "将所选应用程序的声音传输到耳机或扬声器。";
+"NSScreenCaptureUsageDescription" = "捕获所选同声翻译应用程序的声音。";

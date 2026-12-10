@@ -1,0 +1,4 @@
+/* System permission descriptions follow the macOS app language. */
+"NSMicrophoneUsageDescription" = "양방향 모드가 켜져 있으면 대화 상대의 음성을 번역합니다.";
+"NSAudioCaptureUsageDescription" = "선택한 애플리케이션의 사운드를 헤드폰이나 스피커로 전송합니다.";
+"NSScreenCaptureUsageDescription" = "선택한 동시번역 애플리케이션의 사운드를 캡처합니다.";

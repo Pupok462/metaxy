@@ -1,0 +1,4 @@
+/* System permission descriptions follow the macOS app language. */
+"NSMicrophoneUsageDescription" = "Traduce tu discurso para tu interlocutor cuando el modo bidireccional está activado.";
+"NSAudioCaptureUsageDescription" = "Transfiere el sonido de la aplicación seleccionada a auriculares o parlantes.";
+"NSScreenCaptureUsageDescription" = "Captura el sonido de la aplicación de traducción simultánea seleccionada.";
