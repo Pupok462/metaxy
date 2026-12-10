@@ -2,6 +2,7 @@
 
 ## Unreleased — documentation
 
+- Show captions only on white in both READMEs and shorten the Orbiz guided tour from 32 to 16 seconds.
 - Run the public install command through Bash explicitly, so it also works from zsh and fish. Application build 125 is unchanged.
 
 ## 0.14.7 (126) — 2026-12-11
