@@ -38,3 +38,14 @@ Examples for Q256: first read T=0 -> silence; write S=512; next read T=256
 -> silence; write S=768; read T=512 -> source 512. A missing write at S=1024
 yields zeros at T=1024 even if its modulo slot contains an older cycle. Native
 evidence records ordering, timestamps, seed and public latency without PCM.
+
+2026-12-11 consumed-buffer revision: retain the same clock, zero additional
+delay, capacities and absolute positions. An actual N09 attempt stopped after
+3726.033403167 seconds with one HAL overload/resynchronization, a 352-frame
+client timeline gap and 256 frames of previous-period PCM in all four readers.
+The driver saw a 512-frame WriteMix catch-up interval. The atomic tag proof
+excludes an old-tag read but does not establish which host/client stage supplied
+the stale PCM. Clearing consumed mutable WriteMix storage is a bounded defensive
+change; the fake-host reuse regression is evidence for that case, not proof of
+complete native recovery. The strict native oracle still treats every gap or
+mismatch as failure, with no warmup exclusion or stitched duration.

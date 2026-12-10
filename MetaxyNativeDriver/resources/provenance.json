@@ -12,6 +12,10 @@
     {
       "source": "Apple macOS SDK headers and official documentation; URLs in PROVENANCE.md",
       "use": "API signatures, constants, ABI only; no sample source imported"
+    },
+    {
+      "source": "2026-12-11 diagnostic web-search snippets: BlackHole, Background Music and eleven-rack-driver; no repository source fetched or copied",
+      "use": "research context only; original consumed-buffer decision and test derived from local Apple SDK and our synthetic native evidence; no code imported"
     }
   ],
   "files": [

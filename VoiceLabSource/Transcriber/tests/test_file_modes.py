@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import wave
 
 import file_modes as fm
@@ -59,6 +60,28 @@ class CueTests(unittest.TestCase):
         self.assertGreater(report[0]["speedup"], 1.5)
         self.assertGreaterEqual(report[1]["late_ms"], 0)
         self.assertGreaterEqual(len(track), 3 * fm.RATE)
+
+
+class TranslationContractTests(unittest.TestCase):
+    source = "Проверка диктовки. Завтра обсудим план."
+
+    def test_preserves_opening_and_remaining_translation(self):
+        answer = {"parts": [{"source": "Проверка диктовки.", "translation": "Dictation check."},
+                             {"source": "Завтра обсудим план.", "translation": "Tomorrow we'll discuss the plan."}]}
+        self.assertEqual(fm.translation_text(json.dumps(answer), self.source),
+                         "Dictation check. Tomorrow we'll discuss the plan.")
+
+    def test_rejects_missing_reordered_or_changed_source(self):
+        for source in ("Завтра обсудим план.", "Завтра обсудим план. Проверка диктовки.",
+                       "Проверка. Завтра обсудим план."):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                fm.translation_text(json.dumps({"parts": [{"source": source, "translation": "Translation."}]}), self.source)
+
+    def test_rejects_missing_and_empty_parts(self):
+        for value in ({}, {"parts": []}, {"parts": [None]},
+                      {"parts": [{"source": self.source, "translation": ""}]}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                fm.translation_text(json.dumps(value), self.source)
 
 
 class RunTests(unittest.TestCase):
@@ -138,6 +161,15 @@ class RunTests(unittest.TestCase):
         self.job(modes=["translate", "subtitles"], target_language="en", subtitles={"language": "target"})
         produced = self.run_job()
         self.assertIn("Клип · субтитры en.mp4", produced)
+
+    def test_translation_prompt_change_invalidates_cache(self):
+        self.job(modes=["translate"], target_language="en")
+        self.run_job()
+        self.run_job()
+        self.assertEqual(self.calls, ["fake"])
+        with patch.object(fm, "PROMPT", fm.PROMPT + "\nUpdated translation instruction."):
+            self.run_job()
+        self.assertEqual(self.calls, ["fake", "fake"])
 
     def test_multivoice_dub_muxes_subtitles_into_dubbed_video(self):
         self.job(modes=["translate", "dub"], target_language="en", subtitles={"language": "target", "burn": True})

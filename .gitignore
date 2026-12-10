@@ -121,8 +121,6 @@
 !/.github/PULL_REQUEST_TEMPLATE.md
 !/.github/dependabot.yml
 !/.github/release.yml
-!/docs/assets/metaxy-interface.png
-!/docs/assets/social-preview.png
 !/VoiceLabSource/Resources/TestAudioProvenance.json
 
 # Reviewed shared development standards; generated adapters stay local.
@@ -134,13 +132,7 @@
 /.agentsmesh/rules/*
 !/.agentsmesh/rules/_root.md
 
-# Reviewed public demo poster and native window screenshots
-!/docs/assets/metaxy-demo.jpg
-!/docs/assets/metaxy-conversations-en.png
+# Reviewed current native window screenshots
 !/docs/assets/metaxy-captions-en.png
 !/docs/assets/metaxy-files-en.png
 !/docs/assets/metaxy-api-en.png
-!/docs/assets/metaxy-conversations-ru.png
-!/docs/assets/metaxy-captions-ru.png
-!/docs/assets/metaxy-files-ru.png
-!/docs/assets/metaxy-api-ru.png

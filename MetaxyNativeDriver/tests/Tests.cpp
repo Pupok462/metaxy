@@ -207,7 +207,7 @@ static void hostTests(Host& h) {
             uint64_t marker=frame(i+1,0),actual=0;CHECK(h.io(false,0,1,&marker)==0);
             h.client(10,false);
             CHECK(a->GetZeroTimeStamp(d,deviceID,11,&sample,&host,&seed2)==0&&seed==seed2);
-            CHECK(h.io(true,delay,1,&actual)==0&&actual==marker);
+            CHECK(h.io(true,delay,1,&actual)==0&&actual==frame(i+1,0)&&marker==0);
             h.client(12);CHECK(a->GetZeroTimeStamp(d,deviceID,12,&sample,&host,&seed2)==0&&seed==seed2);
             h.stop(11);CHECK(a->GetZeroTimeStamp(d,deviceID,12,&sample,&host,&seed2)!=0);
             actual=123;CHECK(h.io(true,delay,1,&actual)==0&&actual==0);
@@ -245,6 +245,30 @@ static void hostTests(Host& h) {
         void* iface=nullptr;CHECK(a->QueryInterface(d,CFUUIDGetUUIDBytes(kAudioServerPlugInDriverInterfaceUUID),&iface)==S_OK&&iface==d);CHECK(a->Release(d)>=1);CHECK(a->QueryInterface(d,CFUUIDGetUUIDBytes(kAudioServerPlugInTypeUUID),&iface)==E_NOINTERFACE&&iface==nullptr);
         CHECK(a->Initialize(d,&h.host)==0);AudioObjectID out=999;AudioServerPlugInClientInfo info{1,0,true,nullptr};CFDictionaryRef description=CFDictionaryCreate(nullptr,nullptr,nullptr,0,nullptr,nullptr);CHECK(a->CreateDevice(d,description,&info,&out)!=0&&out==0);CFRelease(description);CHECK(a->DestroyDevice(d,deviceID)!=0);CHECK(a->PerformDeviceConfigurationChange(d,deviceID,1,nullptr)!=0);CHECK(a->AbortDeviceConfigurationChange(d,deviceID,1,nullptr)!=0);
         const auto before=Host::notifications.load();h.client(1);h.start(1);h.start(1);h.stop(1);h.stop(1);h.client(1,false);CHECK(Host::notifications.load()==before+2);
+        // HAL may reuse consumed mixed storage after a resynchronization.
+        // The unwritten prefix must stay silent, while a fresh partial refill
+        // survives for every reader. This is independent of client scheduling.
+        {
+            h.client(1);h.start(1);
+            constexpr uint32_t half=256,n=2*half;
+            std::array<uint64_t,n+1> mix{},received{};
+            mix[n]=0x93c7;received[n]=0x6a28;
+            for(uint32_t i=0;i<n;++i)mix[i]=frame(94,i);
+            CHECK(h.io(false,0,n,mix.data())==0);
+            for(unsigned reader=0;reader<4;++reader) {
+                CHECK(h.io(true,delay,n,received.data())==0);
+                for(uint32_t i=0;i<n;++i)CHECK(received[i]==frame(94,i));
+            }
+            for(uint32_t i=0;i<half;++i)mix[half+i]=frame(95,capacity+half+i);
+            CHECK(h.io(false,capacity,n,mix.data())==0);
+            for(unsigned reader=0;reader<4;++reader) {
+                CHECK(h.io(true,capacity+delay,n,received.data())==0);
+                for(uint32_t i=0;i<n;++i)CHECK(received[i]==(i<half?0:frame(95,capacity+i)));
+            }
+            for(uint32_t i=0;i<n;++i)CHECK(mix[i]==0);
+            CHECK(mix[n]==0x93c7&&received[n]==0x6a28);
+            h.stop(1);h.client(1,false);
+        }
         for(uint32_t quantum:{128,256,512,1024,4096}) {
             h.client(1);h.start(1);std::vector<uint64_t> input(quantum),output(quantum);
             for(uint64_t cycle=0;cycle<12;++cycle) {
@@ -267,7 +291,7 @@ static void hostTests(Host& h) {
         for(double t:{-1.,0.25,double(NAN),double(INFINITY),4503599627370496.}){y[0]=123;CHECK(h.io(true,t,1,y)!=0&&y[0]==0);}
         CHECK(h.io(true,0,1,y,0)!=0);y[0]=123;CHECK(h.io(true,0,4097,y)!=0&&y[0]==123);
         AudioObjectPropertyAddress p{kAudioDevicePropertyNominalSampleRate,kAudioObjectPropertyScopeGlobal,0};double bad=44100;CHECK(a->SetPropertyData(d,deviceID,0,&p,0,nullptr,8,&bad)!=0);
-        y[513]=0x9876;CHECK(h.io(false,0,513,x)==0);CHECK(h.io(true,delay,513,y)==0);CHECK(std::equal(x,x+513,y));CHECK(y[513]==0x9876);
+        y[513]=0x9876;CHECK(h.io(false,0,513,x)==0);CHECK(h.io(true,delay,513,y)==0);for(uint32_t i=0;i<513;++i)CHECK(y[i]==frame(50,i)&&x[i]==0);CHECK(y[513]==0x9876);
         CHECK(h.io(true,delay+513,1,y)==0&&y[0]==0);h.stop(1);h.start(1);CHECK(h.io(true,delay,513,y)==0);for(uint32_t i=0;i<513;++i)CHECK(y[i]==0);h.stop(1);h.client(1,false);
     });
     test("TU12","all realtime callbacks exercised with zero intercepted allocation free lock IO sleep",[&]{
@@ -304,7 +328,7 @@ static void stress(Host& h) {
         // Last-stop/reset concurrently with callbacks. Only marker-or-silence permitted.
         h.client(1);h.start(1);done=false;
         std::thread reset([&]{for(unsigned i=0;i<2000;++i){h.api->StopIO(h.driver,deviceID,1);h.api->StartIO(h.driver,deviceID,1);}done=true;});
-        uint64_t x=frame(81,0),y=0;while(!done.load()){CHECK(h.io(false,0,1,&x)==0);CHECK(h.io(true,delay,1,&y)==0);CHECK(y==0||y==x);}reset.join();h.stop(1);h.client(1,false);
+        uint64_t x=0,y=0;while(!done.load()){x=frame(81,0);CHECK(h.io(false,0,1,&x)==0);CHECK(h.io(true,delay,1,&y)==0);CHECK(y==0||y==frame(81,0));}reset.join();h.stop(1);h.client(1,false);
     });
 }
 static void fuzz(Host& h,uint64_t seed) {
