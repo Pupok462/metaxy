@@ -5,6 +5,12 @@
 - Show captions only on white in both READMEs and shorten the Orbiz guided tour from 32 to 16 seconds.
 - Run the public install command through Bash explicitly, so it also works from zsh and fish. Application build 125 is unchanged.
 
+## 0.14.7 (127) — 2026-12-11
+
+- Allow a completed or failed file job to run again with the current mode, languages, voice and subtitle options. Protect an active import and its job settings from duplicate starts.
+- Translate source fragments with checked cue coverage instead of asking the model to shorten subtitles for timing. Invalidate translations cached under an older prompt.
+- Explain how to select the subtitle language in QuickTime and when to burn subtitles into the picture.
+
 ## 0.14.7 (126) — 2026-12-11
 
 - Keep passive Orbiz and caption windows on the same glass appearance as settings when keyboard focus changes. Highlight only the sector under the pointer, without lighting the whole surface or retaining a selection for an open page.

@@ -85,6 +85,16 @@ import Foundation
             check(hq.process(imported.sessionID) && hq.latest?.failed == true, "Process on the saved recording starts the same processing flow")
             check(hq.processManually(imported) && hq.latest?.failed == true && hq.latest?.waitingForManual == false, "manual import starts even with automatic processing off and exposes failures")
             check(hq.canRetry(imported.sessionID), "failed manual import can be retried")
+            let file = FileDropController(defaults: defaults)
+            check(file.prepare([original], hq: hq) && file.canStart, "file screen enables the first run")
+            file.runID = imported.sessionID
+            file.preset = .translatedText; file.target = "en"
+            check(file.canStart && file.job.modes == ["translate", "subtitles"], "rerun uses the current options after a failed attempt")
+            file.importing = true
+            file.start(root: library) // An in-flight import must reject another start synchronously.
+            check(file.importing && !file.canStart, "a second click is blocked during import")
+            check(!file.prepare([root.appendingPathComponent("another.mp4")], hq: hq) && file.file == original,
+                  "selecting another file cannot replace an in-flight import")
         } catch { check(false, "unexpected fixture error: " + error.localizedDescription) }
     }
 

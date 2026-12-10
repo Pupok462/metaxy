@@ -159,7 +159,7 @@ struct FileTargetLanguage: Identifiable, Hashable {
 
     /// Select the first supported file and load the remembered choices. Returns false when nothing fits.
     @discardableResult func prepare(_ urls: [URL], hq: TranscriptHQ) -> Bool {
-        guard let url = urls.first(where: Self.accepts) else { return false }
+        guard !importing, let url = urls.first(where: Self.accepts) else { return false }
         self.hq = hq
         select(url)
         source = defaults.string(forKey: Self.sourceKey) ?? (defaults.string(forKey: "target").map { String($0.prefix(2)) } ?? "ru")
@@ -169,6 +169,7 @@ struct FileTargetLanguage: Identifiable, Hashable {
     }
 
     private func select(_ url: URL) {
+        guard !importing else { return }
         file = url; kind = FileJobKind.of(url); message = ""; importing = false; runID = nil
         let available = FileJobPreset.available(kind)
         let kindKey = Self.presetKey(kind)
@@ -208,8 +209,12 @@ struct FileTargetLanguage: Identifiable, Hashable {
         FileJob(preset: preset, target: target, source: source, subtitleLanguage: subtitleLanguage, burnSubtitles: burnSubtitles, voice: voice)
     }
 
+    var canStart: Bool {
+        file != nil && hq != nil && !importing && !(runID.map { hq?.isProcessing($0) == true } ?? false)
+    }
+
     func start(root: URL = SessionRecording.root) {
-        guard let file, let hq, !importing else { return }
+        guard canStart, let file, let hq else { return }
         if preset.speaks, let name = voice.credential, (TranscriptHQConfiguration.savedCredential(name) ?? "").isEmpty {
             message = L10n.format("Для озвучки через {0} нужен ключ. Добавь его в «Подключения».", voice.title)
             return
@@ -222,6 +227,12 @@ struct FileTargetLanguage: Identifiable, Hashable {
         Task {
             do {
                 let recording = try await Task.detached(priority: .utility) { try MeetingRecordingImport.prepare(file, root: root) }.value
+                // Selecting the same file in another page must not replace the
+                // options of a running attempt in its deduplicated folder.
+                guard !hq.isProcessing(recording.sessionID) else {
+                    importing = false; message = ""; runID = recording.sessionID
+                    return
+                }
                 try job.write(to: recording.directory, defaults: defaults)
                 importing = false; message = ""
                 _ = hq.processManually(recording)
@@ -374,7 +385,7 @@ struct FileAdvancedControls: View {
             VoiceSettingSwitch(title: "Вшить субтитры в изображение", icon: "rectangle.on.rectangle", value: $controller.burnSubtitles)
             Text(L10n.text(controller.burnSubtitles
                 ? "Субтитры станут частью картинки — их будет видно везде, но выключить их уже нельзя."
-                : "Обычно субтитры идут отдельной дорожкой и выключаются в плеере. Вшить стоит для Телеграма и соцсетей: там дорожку не показывают."))
+                : "Субтитры идут отдельной дорожкой. В QuickTime выбери их язык в меню субтитров. Вшить стоит для Телеграма и соцсетей, если они не показывают дорожку."))
                 .modifier(VoiceSettingNote())
         }.padding(.horizontal, 6)
     }
@@ -445,18 +456,16 @@ private struct FileJobFooter: View {
             }
         } else if let id = controller.runID, let job = hq.jobs[id] {
             Text(L10n.text(job.fileError.isEmpty ? job.message : job.fileError)).modifier(VoiceSettingNote()).textSelection(.enabled)
-            if hq.canRetry(id) {
-                Button(L10n.text("Повторить")) {
-                    if !settings.requiresConsent || vm.presentAutomaticCallConsent() { _ = hq.retry(id) }
-                }.buttonStyle(SettingsGlassAction()).padding(6)
-            }
-        } else {
+        }
+        // A completed/failed job keeps its result, but never hides the action
+        // that applies the current options (including changes made after it).
+        if controller.runID == nil || controller.runID.map({ !hq.isProcessing($0) }) == true {
             HStack(spacing: 8) {
                 Text(L10n.text("Результат появится в папке «Материалы» этой записи.")).modifier(VoiceSettingNote())
-                Button(L10n.text("Обработать")) {
+                Button(L10n.text(controller.runID == nil ? "Обработать" : "Повторить")) {
                     if settings.requiresConsent && !vm.presentAutomaticCallConsent() { return }
                     controller.start()
-                }.buttonStyle(SettingsGlassAction()).disabled(controller.importing || controller.file == nil)
+                }.buttonStyle(SettingsGlassAction()).disabled(!controller.canStart)
             }
         }
     }

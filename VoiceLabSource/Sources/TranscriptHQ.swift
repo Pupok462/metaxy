@@ -462,6 +462,8 @@ final class TranscriptHQ: ObservableObject {
     func canProcess(_ id: UUID) -> Bool {
         jobs[id]?.waitingForManual == true && tasks[id] == nil && requests[id]?.recording.complete == true
     }
+    func isProcessing(_ id: UUID) -> Bool { tasks[id] != nil }
+
     /// Explicit import starts even when automatic processing is disabled.
     /// An existing running job is focused, never launched a second time.
     @discardableResult func processManually(_ recording: ClosedCallRecording) -> Bool {
