@@ -52,7 +52,6 @@ enum OrbGlassLook {
 
 struct OrbLens<S: Shape>: View {
     let shape: S
-    var lit = false
     var tintAmount: CGFloat = 0
     // A joined shape can be animated inside a stable canvas. Preserve the
     // original local rim light instead of stretching its gradient to that canvas.
@@ -94,7 +93,6 @@ struct OrbLens<S: Shape>: View {
                 shape.fill(.black.opacity(OrbGlassLook.dimming + 0.12 * tintAmount))
             }
             contrastTone
-            if lit { shape.fill(.white.opacity(0.07)) }
             // One rim for the whole joined contour: wheel, neck and panels
             // share it, so the join reads as a single drop on dark backdrops.
             shape.stroke(LinearGradient(stops: [
@@ -134,7 +132,7 @@ struct OrbLens<S: Shape>: View {
             }
             contrastTone
             shape.fill(LinearGradient(stops:[
-                .init(color:.white.opacity(lit ? 0.30 : 0.17),location:0),
+                .init(color:.white.opacity(0.17),location:0),
                 .init(color:.clear,location:0.44),
                 .init(color:.black.opacity(0.10),location:0.75),
                 .init(color:.white.opacity(0.12),location:1)
@@ -142,7 +140,7 @@ struct OrbLens<S: Shape>: View {
             // A displaced mask catches the light only along edges facing the light source.
             shape.fill(.white)
                 .overlay { shape.fill(.black).offset(x:1.2,y:1.8).blendMode(.destinationOut) }
-                .compositingGroup().blur(radius:0.55).opacity(lit ? 0.8 : 0.57)
+                .compositingGroup().blur(radius:0.55).opacity(0.57)
             shape.fill(.white)
                 .overlay { shape.fill(.black).offset(x:-0.7,y:-1).blendMode(.destinationOut) }
                 .compositingGroup().blur(radius:0.7).opacity(0.24)

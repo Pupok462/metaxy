@@ -235,7 +235,6 @@ struct OrbJellyLens: View {
     @ObservedObject var jelly: OrbJelly
     let silhouette: StickyGlassSilhouette
     let peek: Bool
-    let lit: Bool
     let tint: CGFloat
     let gradientFrame: CGRect
     let canvasSize: CGSize
@@ -245,7 +244,7 @@ struct OrbJellyLens: View {
         let shape = silhouette.softened(pose)
         // One path and one lens identity through docking and tear-off: native
         // glass recreated at the moment of release flashes.
-        OrbLens(shape: shape.path(in: CGRect(origin: .zero, size: canvasSize)), lit: lit && silhouette.edgePose == nil,
+        OrbLens(shape: shape.path(in: CGRect(origin: .zero, size: canvasSize)),
                 tintAmount: tint, gradientFrame: gradientFrame, canvasSize: canvasSize)
             .frame(width: canvasSize.width, height: canvasSize.height)
             .allowsHitTesting(false)

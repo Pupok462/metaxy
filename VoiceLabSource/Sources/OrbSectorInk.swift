@@ -37,11 +37,12 @@ struct OrbSectorInk: View, Equatable {
 struct OrbSectorHighlight<Content: View>: View {
     @ObservedObject var hover: OrbHoverSelection
     let control: OrbControl
-    let pinned: OrbControl?
     @ViewBuilder let content: (Bool) -> Content
 
     var body: some View {
-        let selected = (pinned ?? hover.control) == control
+        // An open page is navigation state, not a pressed sector. Only the
+        // physical pointer supplies transient feedback, also beside a drawer.
+        let selected = hover.pointer == control
         // Input highlighting is immediate. Animating this tiny brightness/
         // glyph change invalidated the glass compositor for every crossed
         // sector; the preview shell and explicit button press still animate.

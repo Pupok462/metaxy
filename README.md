@@ -49,6 +49,10 @@ Live captions keep the latest phrases in view, with separate incoming and outgoi
 
 <p align="center"><img src="docs/assets/metaxy-captions-en.png" width="640" alt="Floating native captions with English sample text" /></p>
 
+The shared glass surface keeps captions and Orbiz readable over light and dark desktops.
+
+<p align="center"><img src="docs/assets/metaxy-captions-dark-en.png" width="640" alt="The same native captions and Orbiz over a dark desktop" /></p>
+
 ### Drop a file, choose the result
 
 Drop audio or video onto Orbiz. Choose a labelled transcript, text translation, spoken translation, subtitles or multi-voice dub. Processing uses the providers and optional tools you configure; video conversion requires FFmpeg separately.
