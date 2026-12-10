@@ -41,13 +41,13 @@ macOS asks for an administrator password and permissions. Restart after installi
 
 Orbiz floats above your work or docks at the screen edge. Choose what you hear and what the other person receives, then start a session with your languages and provider.
 
-<p align="center"><img src="docs/assets/metaxy-conversations-en.png" width="300" alt="Metaxy's five-sector floating Orbiz control" /></p>
+<p align="center"><img src="docs/assets/metaxy-orbiz-en.gif" width="640" alt="Guided native preview of all five Orbiz control animations and English action hints" /></p>
 
 ### Read along in both directions
 
 Live captions keep the latest phrases in view, with separate incoming and outgoing speech. Show the original text alongside a translation when available.
 
-<p align="center"><img src="docs/assets/metaxy-captions-en.png" width="640" alt="Native floating captions with a sample Russian translation" /></p>
+<p align="center"><img src="docs/assets/metaxy-captions-en.png" width="640" alt="Floating native captions with English sample text" /></p>
 
 ### Drop a file, choose the result
 
@@ -61,7 +61,7 @@ Connect a supported local server or remote service. Set the endpoint and model f
 
 <p align="center"><img src="docs/assets/metaxy-api-en.png" width="640" alt="Recognition API settings with a synthetic endpoint and model name" /></p>
 
-*Screenshots of the native macOS windows in build 119, using sample data in an isolated app process. Window margins are cropped; the interface is not redrawn. No real call, private endpoint or credentials are shown.*
+*Native app views with sample data in a separate process. The GIF activates the five existing animations and hints through fixture state; it contains no cursor. Only empty margins, scale and GIF encoding are changed. No live calls, private endpoints or keys are shown.*
 
 Bring your own provider accounts. Metaxy is free software; external APIs may charge separately. Audio or text goes to the provider you select. [How data is handled →](docs/privacy.md)
 

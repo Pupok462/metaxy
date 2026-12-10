@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.14.7 (125) — 2026-12-11
+
+- Open saved call reviews directly from recording settings, so past reviews remain reachable after the completion notification closes.
+
+## 0.14.7 (124) — 2026-12-11
+
+- Preserve separate capture spans when a callback gap interrupts a partial audio packet. Emit the short tail with its measured timestamp instead of merging it into the next span and losing both clocks.
+
+## 0.14.7 (123) — 2026-12-11
+
+- Keep measured capture timestamps and bound sub-millisecond clock rounding at packet tails, so hardware-clock drift does not accumulate into a false recording overlap. Preserve every original PCM sample and real capture gaps.
+- Render the standalone captions through the same native glass host as the joined Orbiz surface, restoring legibility on light backgrounds.
+- Refresh the English and Russian GitHub guides with native interface captures and an animated Orbiz action tour.
+
+## 0.14.7 (122) — 2026-12-10
+
+- Use the same glass surface and contrast treatment for Orbiz and attached captions, including reduced-transparency rendering.
+- Preserve the first capture failure in the recording manifest and timeline when a physical microphone disconnects.
+
+## 0.14.7 (121) — 2026-12-10
+
+- Start process-tap audio devices off the UI thread with bounded startup, cancellation and deferred cleanup. Establish the recording microphone before starting its process tap.
+- Recover silent passive call recordings through the same alternate capture used for translation.
+- Show an active voice-transmission failure in the readiness checklist even when the virtual microphone is installed.
+- Trim duplicate original audio at process-tap/ScreenCaptureKit handoff while preserving capture timestamps; persist recording failure reasons.
+- Recognize Zoom's Russian end control and complete Home screen so a finished call stops even when Zoom retains its audio engine.
+
 ## 0.14.7 (120) — 2026-12-10
 
 - File processing now shows and remembers the source language independently of call languages. The selected language is passed to ASR, including transcript-only jobs.

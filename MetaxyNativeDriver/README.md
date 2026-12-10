@@ -54,8 +54,10 @@ python3 scripts/package_installer.py --app "$VERIFIED_APP" \
 ```
 
 The native package contains no legacy component. Legacy source and GPL notices
-are preserved in the repository and legacy distributions. The original native source is now GPL-3.0-only as well: see the repository
-LICENSE, PROVENANCE.md and resources/provenance.json. This does not establish
+are preserved in the repository and legacy distributions. The original native
+source is GPL-3.0-only as well: see LICENSE, PROVENANCE.md and
+resources/provenance.json. The standalone export and driver bundle include the
+license text. This does not establish
 production or native lifecycle acceptance.
 
 System installation, audio host restart, reboot, route changes and real-call QA

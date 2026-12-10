@@ -110,6 +110,7 @@ final class SessionRecording:@unchecked Sendable {
     private var textSequence = 0
     private var closed=false
     private var failed=false
+    private var failureReason: String?
     private let overloadLock=NSLock()
     private var overloadReported=false
     private var metadata:[String:Any]
@@ -140,6 +141,7 @@ final class SessionRecording:@unchecked Sendable {
     private func manifest(complete:Bool)throws {
         var m=metadata;m["created_at"]=created;m["complete"]=complete;m["recording_failed"]=failed;m["sample_rate"]=24000;m["channels"]=1;m["source"]=metadata["source"] ?? "real_live_session";m["version"]=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "development"
         m["schema_version"] = 1; m["session_id"] = sessionID.uuidString
+        if let failureReason { m["recording_error"] = failureReason }
         m["artifacts"] = ["timeline": "timeline.jsonl", "live_text": "live-text.jsonl",
                           "metrics": "metrics.json", "capture_review": "review.json",
                           "transcript": "transcript.json", "workflow": "processors"]
@@ -186,7 +188,20 @@ final class SessionRecording:@unchecked Sendable {
         }
     }
     private func report(_ message:String){
-        guard !failed else{return};failed=true;try? manifest(complete:false);onError?(message)
+        guard !failed else{return}
+        failed=true;failureReason=message
+        try? log(["type":"recording_failed", "t_ms":nowMS(), "error":message])
+        try? manifest(complete:false);onError?(message)
+    }
+    /// A capture error has already reached the session. Persist it without
+    /// notifying onError again, which would re-enter the session pause path.
+    func noteCaptureFailure(_ message: String) {
+        queue.async { [self] in
+            guard !closed, failureReason == nil else { return }
+            failed = true; failureReason = message
+            try? log(["type": "recording_failed", "t_ms": nowMS(), "error": message])
+            try? manifest(complete: false)
+        }
     }
     static func role(_ track: Track) -> String {
         switch track {
@@ -229,9 +244,20 @@ final class SessionRecording:@unchecked Sendable {
                     guard let sourceTime = pcmStartUptime ?? (synthetic ? started + previousEnd / 1000 : nil), sourceTime.isFinite else {
                         throw CallError("Нет временной метки аудио: " + track.rawValue)
                     }
-                    var begin = (sourceTime - started) * 1000
-                    guard begin >= -1, begin >= previousEnd - 1 else { throw CallError("Перекрытие часов аудио: " + track.rawValue) }
-                    begin = max(0, max(previousEnd, begin))
+                    let capturedBegin = (sourceTime - started) * 1000
+                    row["capture_start_ms"] = capturedBegin
+                    guard capturedBegin >= -1, capturedBegin >= previousEnd - 1 else { throw CallError("Перекрытие часов аудио: " + track.rawValue) }
+                    let begin = max(0, capturedBegin)
+                    if begin < previousEnd, let last = clockMaps[track]?.indices.last {
+                        // Hardware timestamps and nominal PCM duration differ slightly.
+                        // Bound that rounding at the previous packet's tail, rather than
+                        // shifting every new timestamp forward and accumulating drift.
+                        // All samples and real gaps remain intact; larger overlaps fail.
+                        guard let previousStart = clockMaps[track]?[last]["session_start_ms"] as? Double,
+                              begin > previousStart else { throw CallError("Перекрытие часов аудио: " + track.rawValue) }
+                        clockMaps[track]?[last]["session_end_ms"] = begin
+                        row["previous_clock_tail_adjustment_ms"] = previousEnd - begin
+                    }
                     let end = begin + Double(count) / 24
                     try writer.append(pcm)
                     clockMaps[track, default: []].append(["sample_start": offset, "sample_end": offset + count,

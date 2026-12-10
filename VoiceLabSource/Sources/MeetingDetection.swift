@@ -247,6 +247,7 @@ enum MeetingInterface {
             if ["us.zoom.xos", "com.microsoft.teams2", "com.microsoft.teams"].contains(bundle) {
                 allowed += ["leave", "выйти", "покинуть"]
             }
+            if bundle == "us.zoom.xos" { allowed += ["end", "завершить"] }
             if bundle == "com.hnc.Discord" { allowed += ["disconnect", "отключиться"] }
             if labels.contains(where: { label in allowed.contains(where: { label == $0 || label.hasPrefix($0 + " (") }) }) { return .active }
         }
@@ -257,6 +258,31 @@ enum MeetingInterface {
             if labels.contains(where: { label in ended.contains(where: { label == $0 || label == $0 + "." }) }) { return .inactive }
         }
         return .unknown
+    }
+
+    struct Scan {
+        private var active = false
+        private var ended = false
+        private var zoomHomeStart = false
+        private var zoomHomeJoin = false
+
+        mutating func note(role: String, labels: [String], bundle: String) {
+            let signal = MeetingInterface.evidence(role: role, labels: labels, bundle: bundle)
+            active = active || signal == .active
+            ended = ended || signal == .inactive
+            guard bundle == "us.zoom.xos", role == kAXButtonRole else { return }
+            let normalized = labels.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            zoomHomeStart = zoomHomeStart || normalized.contains { ["new meeting", "start a new meeting", "начать новую конференцию"].contains($0) }
+            zoomHomeJoin = zoomHomeJoin || normalized.contains { ["join", "join a meeting", "подключиться к конференции"].contains($0) }
+        }
+
+        func result(complete: Bool) -> MeetingActivity {
+            if active { return .active }
+            // Zoom can keep its audio engine alive on Home after leaving. Both
+            // Home actions and a complete scan of all windows prove departure;
+            // any call control, even in another window, still protects the call.
+            return complete && (ended || (zoomHomeStart && zoomHomeJoin)) ? .inactive : .unknown
+        }
     }
 
     static func observe(_ source: Source) -> MeetingActivity {
@@ -270,7 +296,7 @@ enum MeetingInterface {
         }
         var queue = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
         var index = 0
-        var ended = false
+        var scan = Scan()
         var complete = true
         let deadline = ProcessInfo.processInfo.systemUptime + 0.2
         while index < queue.count, index < 1200, ProcessInfo.processInfo.systemUptime < deadline {
@@ -279,9 +305,8 @@ enum MeetingInterface {
             if role == kAXButtonRole || role == kAXStaticTextRole || role == kAXHeadingRole {
                 let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXValueAttribute]
                     .compactMap { attribute(element, $0) as? String }
-                let signal = evidence(role: role, labels: labels, bundle: source.bundle)
-                if signal == .active { return .active }
-                if signal == .inactive { ended = true }
+                scan.note(role: role, labels: labels, bundle: source.bundle)
+                if scan.result(complete: false) == .active { return .active }
             }
             let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
             let remaining = max(0, 1200 - queue.count)
@@ -290,7 +315,7 @@ enum MeetingInterface {
         }
         // Do not let a stale ended tab override an active call hidden deeper in
         // an incomplete accessibility tree (or in another window).
-        return ended && complete && index == queue.count ? .inactive : .unknown
+        return scan.result(complete: complete && index == queue.count)
     }
 }
 

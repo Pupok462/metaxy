@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = (
     '.gitignore', '.gitattributes', '.editorconfig', 'agentsmesh.yaml', '.agentsmesh/rules/_root.md', 'README.md', 'DESIGN.md', 'CHANGELOG.md',
     'CONTRIBUTING.md', 'SECURITY.md', 'LICENSE', 'README.ru.md', 'THIRD_PARTY_NOTICES.md', 'Makefile', 'Install_BlackHole.command', 'install.sh',
-    'VoiceLabSource/build.sh', 'VoiceLabSource/package-release.sh',
+    'MetaxyNativeDriver/LICENSE', 'VoiceLabSource/build.sh', 'VoiceLabSource/package-release.sh',
     'VoiceLabSource/prepare-ui-qa.sh', 'VoiceLabSource/Tools/GenerateOrbitIcon.swift',
     'VoiceLabSource/Tools/generate-orbit-icon.sh', 'VoiceLabSource/Resources/Monologue-ru.pcm',
     'VoiceLabSource/Resources/ProviderSmoke-ru.pcm', 'VoiceLabSource/Resources/ProviderSmoke-en.pcm',
@@ -34,6 +34,7 @@ REQUIRED = (
 OPTIONAL = ('LICENSE.md', 'docs/assets/metaxy-interface.png', 'docs/assets/social-preview.png',
             'docs/assets/metaxy-demo.jpg',
             'docs/assets/metaxy-conversations-en.png',
+            'docs/assets/metaxy-orbiz-en.gif',
             'docs/assets/metaxy-captions-en.png',
             'docs/assets/metaxy-files-en.png',
             'docs/assets/metaxy-api-en.png',

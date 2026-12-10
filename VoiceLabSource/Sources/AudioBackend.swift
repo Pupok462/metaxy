@@ -305,34 +305,43 @@ final class Packetizer: @unchecked Sendable {
         push(AudioCodec.encode(resampler.push(samples, rate: rate)),routeEpoch:routeEpoch,postReleaseClock:postReleaseClock,capturedAt:capturedAt)
     }
     func push(_ data: Data,routeEpoch:UInt64?=nil,postReleaseClock:Bool=false,capturedAt:Double?=nil) {
-        guard !finished else { return }
+        guard !finished, !data.isEmpty else { return }
         if pending.count == 0 { pendingCaptureTime = capturedAt }
         else {
-            if let capturedAt, let pendingCaptureTime,
-               abs(capturedAt - (pendingCaptureTime + Double(pending.count) / 48000)) <= 0.001 {
-                // Continuation of the same capture clock, within one millisecond.
-            } else { self.pendingCaptureTime = nil }
+            let contiguous: Bool
+            if let capturedAt, let pendingCaptureTime {
+                contiguous = abs(capturedAt - (pendingCaptureTime + Double(pending.count) / 48000)) <= 0.001
+            } else { contiguous = capturedAt == nil && pendingCaptureTime == nil }
+            if !contiguous {
+                // A short packet preserves the previous span and its real clock.
+                // Joining across a capture gap would erase both known timestamps.
+                if let tail = pending.take(size: pending.count),
+                   !emit(tail, routeEpoch: routeEpoch, postReleaseClock: postReleaseClock) { return }
+                pendingCaptureTime = capturedAt
+            }
         }
         pending.append(data)
         while let frame = pending.take(size:packetBytes) {
-            let packet = CapturedPCM(data:frame,routeEpoch:routeEpoch,containsPostReleaseClock:postReleaseClock,capturedAt:pendingCaptureTime)
-            if let stamp = pendingCaptureTime { pendingCaptureTime = stamp + Double(frame.count) / 48000 }
-            switch continuation.yield(packet) {
-            case .enqueued:
-                break
-            case .dropped:
-                if let onDroppedPacket {
-                    // The local capture lane must outlive a stalled provider.
-                    onDroppedPacket(packet)
-                    continue
-                }
-                overflow()
-                return
-            default:
-                finished = true
-                return
-            }
+            if !emit(frame, routeEpoch: routeEpoch, postReleaseClock: postReleaseClock) { return }
         }
+    }
+    private func emit(_ frame: Data, routeEpoch: UInt64?, postReleaseClock: Bool) -> Bool {
+        let packet = CapturedPCM(data:frame,routeEpoch:routeEpoch,containsPostReleaseClock:postReleaseClock,capturedAt:pendingCaptureTime)
+        if let stamp = pendingCaptureTime { pendingCaptureTime = stamp + Double(frame.count) / 48000 }
+        switch continuation.yield(packet) {
+        case .enqueued:
+            return true
+        case .dropped:
+            if let onDroppedPacket {
+                // The local capture lane must outlive a stalled provider.
+                onDroppedPacket(packet)
+                return true
+            }
+            overflow()
+        default:
+            finished = true
+        }
+        return false
     }
 }
 
@@ -408,6 +417,94 @@ final class TapRing: @unchecked Sendable {
 @MainActor
 protocol Capture: AnyObject { func stop() }
 
+// HAL startup may wait forever inside a driver. Never make the UI or teardown
+// wait for it. Cleanup stays on the same serial queue, after any in-flight call.
+final class CaptureDeviceStartup: @unchecked Sendable {
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "translator.capture.lifecycle", qos: .userInitiated)
+    private var waiting: CheckedContinuation<Void, Error>?
+    private var terminal: Error?
+    private var running = false
+    private var requested = false
+    private var cleaned = false // lifecycle queue only
+    private let begin: @Sendable () throws -> Void
+    private let cleanup: @Sendable () -> Void
+
+    init(begin: @escaping @Sendable () throws -> Void, cleanup: @escaping @Sendable () -> Void) {
+        self.begin = begin; self.cleanup = cleanup
+    }
+
+    func start(timeout: TimeInterval = 5) async throws {
+        try await withTaskCancellationHandler(operation: {
+            try await withCheckedThrowingContinuation { continuation in
+                let rejected: Error? = lock.withLock {
+                    if let terminal { return terminal }
+                    guard !requested else { return CallError("Захват звука уже запускается.") }
+                    requested = true; waiting = continuation
+                    return nil
+                }
+                if let rejected { continuation.resume(throwing: rejected); return }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { [weak self] in
+                    self?.fail(CallError("Захват звука не запустился за 5 секунд. Повторите подключение к звонку."), onlyWhileStarting: true)
+                }
+                queue.async { [self] in
+                    guard lock.withLock({ terminal == nil }) else { cleanOnce(); return }
+                    do {
+                        try begin()
+                        let ready = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+                            guard terminal == nil else { return nil }
+                            running = true
+                            defer { waiting = nil }
+                            return waiting
+                        }
+                        ready?.resume()
+                    } catch { fail(error) }
+                }
+            }
+        }, onCancel: { self.stop() })
+    }
+
+    private func fail(_ error: Error, onlyWhileStarting: Bool = false) {
+        let result = lock.withLock { () -> (Bool, CheckedContinuation<Void, Error>?) in
+            guard terminal == nil, !onlyWhileStarting || !running else { return (false, nil) }
+            terminal = error
+            defer { waiting = nil }
+            return (true, waiting)
+        }
+        guard result.0 else { return }
+        result.1?.resume(throwing: error)
+        queue.async { [self] in cleanOnce() }
+    }
+
+    func stop() { fail(CancellationError()) }
+    private func cleanOnce() {
+        guard !cleaned else { return }
+        cleaned = true; cleanup()
+    }
+}
+
+private final class TapDeviceResources: @unchecked Sendable {
+    let tap: AudioObjectID, aggregate: AudioObjectID
+    let proc: AudioDeviceIOProcID?
+    private var started = false // lifecycle queue only
+    init(tap: AudioObjectID, aggregate: AudioObjectID, proc: AudioDeviceIOProcID?) {
+        self.tap = tap; self.aggregate = aggregate; self.proc = proc
+    }
+    func start() throws {
+        guard let proc else { throw CallError("Нет аудиопотока Core Audio.") }
+        try HAL.check(AudioDeviceStart(aggregate, proc), "macOS не разрешила захват системного звука")
+        started = true
+    }
+    func stop() {
+        if aggregate != 0, let proc {
+            if started { _ = AudioDeviceStop(aggregate, proc) }
+            _ = AudioDeviceDestroyIOProcID(aggregate, proc)
+        }
+        if aggregate != 0 { _ = AudioHardwareDestroyAggregateDevice(aggregate) }
+        if tap != 0 { _ = AudioHardwareDestroyProcessTap(tap) }
+    }
+}
+
 @MainActor
 final class ProcessTap: Capture {
     private var tap:AudioObjectID=0,aggregate:AudioObjectID=0
@@ -445,9 +542,9 @@ final class ProcessTap: Capture {
             includedBundles = bundles
         }
     }
-    private var captureStarted=false
+    private var startup: CaptureDeviceStartup?
     private var ring:TapRing?
-    func start(source:Source,mute:Bool,continuation:AsyncStream<CapturedPCM>.Continuation,packetBytes:Int=AudioCodec.packetBytes,onOverflow:@escaping @Sendable () -> Void = {})throws {
+    func start(source:Source,mute:Bool,continuation:AsyncStream<CapturedPCM>.Continuation,packetBytes:Int=AudioCodec.packetBytes,onOverflow:@escaping @Sendable () -> Void = {}) async throws {
         self.continuation=continuation
         do {
             guard source.presence() == .present else { throw CallError("Выбранное приложение больше не запущено.") }
@@ -467,7 +564,8 @@ final class ProcessTap: Capture {
                 desc.bundleIDs = []
                 desc.isProcessRestoreEnabled = false
             }
-            desc.muteBehavior=mute ? .mutedWhenTapped : .unmuted
+            // A timed-out start must leave the original audible, even if HAL returns late.
+            desc.muteBehavior = .unmuted
             try HAL.check(AudioHardwareCreateProcessTap(desc,&tap),"Не удалось создать захват звука приложения")
             descriptionInUse = desc
             includedIDs = Set(group.ids)
@@ -495,7 +593,6 @@ final class ProcessTap: Capture {
                 let capturedAt = stamp.mFlags.contains(.hostTimeValid) ? AVAudioTime.seconds(forHostTime:stamp.mHostTime) : nil
                 ring.write(input,format:format,capturedAt:capturedAt)
             },"Не удалось подготовить аудиопоток")
-            guard let proc else{throw CallError("Нет аудиопотока Core Audio.")}
             // All processing is outside HAL's IO callback.
             let packetizer=Packetizer(continuation,packetBytes:packetBytes,onOverflow:onOverflow)
             let timer=DispatchSource.makeTimerSource(queue:DispatchQueue(label:"translator.tap.pump",qos:.userInitiated))
@@ -512,21 +609,25 @@ final class ProcessTap: Capture {
                 }
             }
             timer.resume();self.timer=timer
-            try HAL.check(AudioDeviceStart(aggregate,proc),"macOS не разрешила захват системного звука")
-            captureStarted=true
+            let resources = TapDeviceResources(tap: tap, aggregate: aggregate, proc: proc)
+            let startup = CaptureDeviceStartup(begin: { try resources.start() }, cleanup: { resources.stop() })
+            self.startup = startup
+            try await startup.start()
+            try Task.checkCancellation()
+            guard self.startup === startup else { throw CancellationError() }
+            if mute { try setOriginalMuted(true) }
         } catch {stop();throw error}
     }
     func stop() {
-        // Fail open first: stop reading so .mutedWhenTapped restores the real app audio.
-        if aggregate != 0,let proc {
-            if captureStarted {_ = AudioDeviceStop(aggregate,proc)}
-            _=AudioDeviceDestroyIOProcID(aggregate,proc)
+        if let startup { startup.stop() }
+        else if tap != 0 || aggregate != 0 {
+            let resources = TapDeviceResources(tap: tap, aggregate: aggregate, proc: proc)
+            CaptureDeviceStartup(begin: {}, cleanup: { resources.stop() }).stop()
         }
-        proc=nil;captureStarted=false
-        timer?.cancel();timer=nil
-        if aggregate != 0 {_=AudioHardwareDestroyAggregateDevice(aggregate);aggregate=0}
-        if tap != 0 {_=AudioHardwareDestroyProcessTap(tap);tap=0}
-        continuation?.finish();continuation=nil;ring=nil
+        startup = nil; proc = nil; tap = 0; aggregate = 0
+        timer?.cancel(); timer = nil
+        continuation?.finish(); continuation = nil; ring = nil
+        descriptionInUse = nil; includedIDs = []; includedBundles = []
     }
 }
 

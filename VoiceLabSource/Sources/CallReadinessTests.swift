@@ -18,6 +18,14 @@ import CoreAudio
         vm.key = "synthetic-test-only"; vm.microphoneAuthorization = { .authorized }
         vm.consent = true
         check(vm.canStart, "complete configuration uses the shared checklist")
+        vm.active = true; vm.outPhase = .failed; vm.outStatus = "Synthetic protected stop"
+        let failedTransmission = vm.callReadiness.first { $0.id == .virtualMicrophone }
+        check(failedTransmission?.ready == false && failedTransmission?.detail == vm.outStatus,
+              "an installed driver cannot hide an active transmission failure")
+        vm.active = false
+        check(vm.callReadiness.first { $0.id == .virtualMicrophone }?.ready == true,
+              "a retired failure does not block a new session")
+        vm.outPhase = .idle; vm.outStatus = ""
         vm.microphoneAuthorization = { .denied }
         check(vm.firstStartBlocker?.id == .microphone && !vm.canStart, "a device does not imply microphone permission")
         vm.reportStartIssue(.microphone)

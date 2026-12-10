@@ -277,11 +277,13 @@ struct MeetingRecordingControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VoiceSettingSwitch(title: "Автозапись звонков", icon: "mic", value: Binding(get: { vm.recordingEnabled }, set: vm.setRecordingEnabled))
+            Text(L10n.text(vm.recordingState)).modifier(VoiceSettingNote()).textSelection(.enabled)
             VoiceSettingSwitch(title: "Обрабатывать после записи", icon: "sparkles", value: $settings.automatically)
             SettingsRow(title: "Срок хранения", icon: "clock.arrow.circlepath", value: settings.retention.title) {
                 open(.recordingRetention)
             }
             SettingsRow(title: "Голосовое или видео…", icon: "square.and.arrow.down") { FileDropController.shared.chooseFile(hq: hq) { open(FileDropController.shared.kind == .video ? .videoFile : .voiceFile) } }
+            SettingsRow(title: "Разбор звонков", icon: "clock.arrow.circlepath") { open(.coaching) }
             SettingsRow(title: "Открыть папку записей", icon: "folder") { settings.openFolder() }
             if let job = hq.latest, hq.canProcess(job.id) || hq.canRetry(job.id) || hq.canReprocess(job.id) {
                 HStack {

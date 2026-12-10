@@ -137,6 +137,7 @@ def build(args, output):
     if compatibility['bundleID'] != BUNDLE_ID or compatibility['driverVersion'] != VERSION or compatibility['releaseDefault']:
         raise RuntimeError('compatibility manifest identity/default mismatch')
     shutil.copy2(ROOT / 'resources/compatibility.json', bundle / 'Contents/Resources/compatibility.json')
+    shutil.copy2(ROOT / 'LICENSE', bundle / 'Contents/Resources/LICENSE')
     icon(bundle / 'Contents/Resources/Metaxy.icns')
     binary = bundle / 'Contents/MacOS/BetweenNative'
     manifest = sources()

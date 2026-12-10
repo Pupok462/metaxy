@@ -7212,6 +7212,18 @@
       "オーディオキャプチャは閉じられています。",
       "오디오 캡처가 닫혔습니다."
     ],
+    "Захват звука не запустился за 5 секунд. Повторите подключение к звонку.": [
+      "Захват звука не запустился за 5 секунд. Повторите подключение к звонку.",
+      "Audio capture did not start within 5 seconds. Reconnect to the call.",
+      "La captura de audio no se inició en 5 segundos. Vuelve a conectarte a la llamada.",
+      "La capture audio n’a pas démarré dans les 5 secondes. Reconnectez-vous à l’appel.",
+      "Die Audioaufnahme wurde nicht innerhalb von 5 Sekunden gestartet. Verbinde dich erneut mit dem Anruf.",
+      "A captura de áudio não iniciou em 5 segundos. Reconecte-se à chamada.",
+      "L’acquisizione audio non si è avviata entro 5 secondi. Riconnettiti alla chiamata.",
+      "音频采集未能在 5 秒内启动。请重新连接通话。",
+      "音声キャプチャが5秒以内に開始されませんでした。通話に再接続してください。",
+      "오디오 캡처가 5초 안에 시작되지 않았습니다. 통화에 다시 연결하세요."
+    ],
     "Захват звука уже закрыт.": [
       "Захват звука уже закрыт.",
       "Audio capture is already closed.",
@@ -7223,6 +7235,18 @@
       "音频捕获已关闭。",
       "オーディオキャプチャはすでに終了しています。",
       "오디오 캡처가 이미 닫혔습니다."
+    ],
+    "Захват звука уже запускается.": [
+      "Захват звука уже запускается.",
+      "Audio capture is already starting.",
+      "La captura de audio ya se está iniciando.",
+      "La capture audio est déjà en cours de démarrage.",
+      "Die Audioaufnahme wird bereits gestartet.",
+      "A captura de áudio já está sendo iniciada.",
+      "L’acquisizione audio è già in avvio.",
+      "音频采集正在启动。",
+      "音声キャプチャはすでに開始中です。",
+      "오디오 캡처를 이미 시작하고 있습니다."
     ],
     "Захватывать звук выбранного приложения для синхронного перевода.": [
       "Захватывать звук выбранного приложения для синхронного перевода.",
