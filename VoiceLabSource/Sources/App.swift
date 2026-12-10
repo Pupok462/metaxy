@@ -35,7 +35,7 @@ enum PreferencesPage: Hashable {
     case connectionFlow(ModelSettingsPage)
     case diagnosticReadiness
     case home, models, speechModel, captionSource, directions, shortcuts, devices, records, meetings, coaching
-    case recordingRetention, voiceFile, videoFile, fileTarget, fileVoice, fileSubtitles, fileAdvanced
+    case recordingRetention, voiceFile, videoFile, fileSource, fileTarget, fileVoice, fileSubtitles, fileAdvanced
     case meetingApplication, myLanguage, peerLanguage, appLanguage
     case meetingTranscription, meetingLLM, meetingModel, meetingConnection, meetingAdvanced, modelConnections
     var localizedTitle: String {
@@ -61,6 +61,7 @@ enum PreferencesPage: Hashable {
         case .voiceFile: return "Голосовое сообщение"
         case .videoFile: return "Видео"
         case .fileTarget: return "Перевести на"
+        case .fileSource: return "Язык файла"
         case .fileVoice: return "Голоса"
         case .fileSubtitles: return "Субтитры"
         case .fileAdvanced: return "Дополнительно"
@@ -386,6 +387,7 @@ struct ContentView:View {
         case .voiceFile: VoiceFileControls(controller: .shared, hq: vm.transcriptHQ, vm: vm, settings: vm.meetingProcessing, open: pages.open)
         case .videoFile: VideoFileControls(controller: .shared, hq: vm.transcriptHQ, vm: vm, settings: vm.meetingProcessing, open: pages.open)
         case .fileTarget: FileTargetChoices(controller: .shared, back: pages.back)
+        case .fileSource: FileSourceChoices(controller: .shared, back: pages.back)
         case .fileVoice: FileVoiceChoices(controller: .shared, back: pages.back)
         case .fileSubtitles: FileSubtitleChoices(controller: .shared, back: pages.back)
         case .fileAdvanced: FileAdvancedControls(controller: .shared)

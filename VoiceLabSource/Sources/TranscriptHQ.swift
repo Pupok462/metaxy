@@ -73,6 +73,21 @@ struct TranscriptHQConfiguration: Sendable {
             + (model.map { ["--model", $0.path] } ?? [])
             + (processors.map { ["--voicelab-processor-config", $0.path] } ?? [])
     }
+    /// Imported files have their own language, independent of either call direction.
+    func forFile(in folder: URL) throws -> Self {
+        let job = folder.appendingPathComponent(FileJob.fileName)
+        guard FileManager.default.fileExists(atPath: job.path) else { return self }
+        let manifest = try TranscriptHQDocument.json(folder.appendingPathComponent("manifest.json")).0
+        guard manifest["source"] as? String == "manual_import" else { return self }
+        let object = try TranscriptHQDocument.json(job).0
+        guard let source = object["source_language"] as? String else { return self }
+        guard FileTargetLanguage.all.contains(where: { $0.code == source }) else { throw CallError("Не выбран язык файла.") }
+        var copy = self
+        copy.language = source
+        copy.stt?.locale = source
+        copy.stt?.incomingLocale = source
+        return copy
+    }
     /// Freeze the selected backend for the whole ASR + LLM attempt. Keeping the
     /// snapshot beside its source preserves relative custom processor paths.
     func frozen() throws -> (Self, URL?) {
@@ -491,7 +506,7 @@ final class TranscriptHQ: ObservableObject {
         guard recording.complete else { fail(id, attemptID: attemptID, "Запись сохранена частично · автоматическая обработка не запущена"); return }
         var snapshot: URL?
         do {
-            let configured = try configuration(); try configured.validate()
+            let configured = try configuration().forFile(in: recording.directory); try configured.validate()
             let (config, file) = try configured.frozen(); snapshot = file
             var environment = try config.childEnvironment(allowsCloud: allowsCloud && request.permitsExternalProcessing && currentConsent(), credential: credential)
             environment.merge(try FileJob.environment(folder: recording.directory, credential: credential)) { _, new in new }

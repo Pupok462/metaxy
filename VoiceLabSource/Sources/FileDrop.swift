@@ -72,6 +72,7 @@ struct FileJob: Equatable {
     static let commandKey = "fileJob.localVoiceCommand"
     var preset: FileJobPreset
     var target: String
+    var source = "ru"
     var subtitleLanguage = "target"
     var burnSubtitles = false
     var voice: FileVoiceProvider = .auto
@@ -93,14 +94,13 @@ struct FileJob: Equatable {
             voiceObject["command"] = command
         }
         let subtitles: [String: Any] = ["language": preset == .subtitles ? subtitleLanguage : "target", "burn": burnSubtitles]
-        let object: [String: Any] = ["schema_version": 1, "modes": modes, "target_language": target,
+        let object: [String: Any] = ["schema_version": 1, "modes": modes, "source_language": source, "target_language": target,
                                      "subtitles": subtitles, "translation": ["provider": "auto"], "voice": voiceObject,
                                      "mix": ["original_volume": 0.2]]
         return try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
     }
     func write(to folder: URL, defaults: UserDefaults = .standard) throws {
         let file = folder.appendingPathComponent(Self.fileName)
-        if modes.isEmpty { try? FileManager.default.removeItem(at: file); return }
         try json(defaults: defaults).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
@@ -136,10 +136,12 @@ struct FileTargetLanguage: Identifiable, Hashable {
 @MainActor final class FileDropController: ObservableObject {
     static let shared = FileDropController()
     static let presetKey = "fileJob.preset", audioPresetKey = "fileJob.preset.audio", videoPresetKey = "fileJob.preset.video", targetKey = "fileJob.target", voiceKey = "fileJob.voice"
+    static let sourceKey = "fileJob.source"
     @Published var file: URL?
     @Published var kind: FileJobKind = .audio
     @Published var preset: FileJobPreset = .transcript
     @Published var target = "ru"
+    @Published var source = "ru"
     @Published var subtitleLanguage = "target"
     @Published var burnSubtitles = false
     @Published var voice: FileVoiceProvider = .auto
@@ -160,6 +162,7 @@ struct FileTargetLanguage: Identifiable, Hashable {
         guard let url = urls.first(where: Self.accepts) else { return false }
         self.hq = hq
         select(url)
+        source = defaults.string(forKey: Self.sourceKey) ?? (defaults.string(forKey: "target").map { String($0.prefix(2)) } ?? "ru")
         target = defaults.string(forKey: Self.targetKey) ?? (defaults.string(forKey: "target").map { String($0.prefix(2)) } ?? "ru")
         voice = defaults.string(forKey: Self.voiceKey).flatMap(FileVoiceProvider.init(rawValue:)) ?? .auto
         return true
@@ -202,7 +205,7 @@ struct FileTargetLanguage: Identifiable, Hashable {
     func choose(kind: FileJobKind) { openPanel(kind: kind) { [weak self] url in self?.select(url) } }
 
     var job: FileJob {
-        FileJob(preset: preset, target: target, subtitleLanguage: subtitleLanguage, burnSubtitles: burnSubtitles, voice: voice)
+        FileJob(preset: preset, target: target, source: source, subtitleLanguage: subtitleLanguage, burnSubtitles: burnSubtitles, voice: voice)
     }
 
     func start(root: URL = SessionRecording.root) {
@@ -214,6 +217,7 @@ struct FileTargetLanguage: Identifiable, Hashable {
         importing = true; message = "Готовлю файл…"; runID = nil
         defaults.set(preset.rawValue, forKey: Self.presetKey(kind)); defaults.set(target, forKey: Self.targetKey)
         defaults.set(voice.rawValue, forKey: Self.voiceKey)
+        defaults.set(source, forKey: Self.sourceKey)
         let job = self.job, defaults = self.defaults
         Task {
             do {
@@ -243,6 +247,7 @@ private struct FileJobScreen<Options: View>: View {
     @ObservedObject var hq: TranscriptHQ
     @ObservedObject var vm: Interpreter
     @ObservedObject var settings: MeetingProcessingController
+    let open: (PreferencesPage) -> Void
     @ViewBuilder var options: (FileJobPreset) -> Options
 
     var body: some View {
@@ -250,6 +255,8 @@ private struct FileJobScreen<Options: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsRow(title: controller.file?.lastPathComponent ?? "", icon: kind == .video ? "film" : "waveform",
                         value: "Другой файл", translateTitle: false) { controller.choose(kind: kind) }
+            SettingsRow(title: "Язык файла", icon: "character.bubble", value: fileTargetName(controller.source),
+                        translateValue: false) { open(.fileSource) }
             FileJobSeparator()
             ForEach(FileJobPreset.available(kind)) { option in
                 VoiceSettingChoice(title: option.title, symbol: option.symbol, selected: preset == option) {
@@ -317,6 +324,17 @@ struct FileTargetChoices: View {
     }
 }
 
+struct FileSourceChoices: View {
+    @ObservedObject var controller: FileDropController
+    let back: () -> Void
+    var body: some View {
+        MeetingLanguageChoices(languages: FileTargetLanguage.all.map { ($0.code, L10n.languageName($0.code, russian: $0.name)) },
+                               selection: controller.source) {
+            controller.source = $0; back()
+        }
+    }
+}
+
 /// «Голоса»: who speaks the translation.
 struct FileVoiceChoices: View {
     @ObservedObject var controller: FileDropController
@@ -371,7 +389,7 @@ struct VoiceFileControls: View {
     let open: (PreferencesPage) -> Void
 
     var body: some View {
-        FileJobScreen(kind: .audio, controller: controller, hq: hq, vm: vm, settings: settings) { preset in
+        FileJobScreen(kind: .audio, controller: controller, hq: hq, vm: vm, settings: settings, open: open) { preset in
             if preset.needsTarget {
                 FileJobSeparator()
                 FileJobTargetRow(controller: controller, open: open)
@@ -390,7 +408,7 @@ struct VideoFileControls: View {
     let open: (PreferencesPage) -> Void
 
     var body: some View {
-        FileJobScreen(kind: .video, controller: controller, hq: hq, vm: vm, settings: settings) { preset in
+        FileJobScreen(kind: .video, controller: controller, hq: hq, vm: vm, settings: settings, open: open) { preset in
             if preset.needsTarget {
                 FileJobSeparator()
                 if preset == .subtitles {
