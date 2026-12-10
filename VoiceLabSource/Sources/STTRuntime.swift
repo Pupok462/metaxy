@@ -23,7 +23,7 @@ struct STTRuntime: Sendable {
         let environment = try Self.environment(configuration: configuration, credential: credential)
         guard let script = Bundle.main.resourceURL?.appendingPathComponent("Transcriber/stt.py"),
               FileManager.default.isReadableFile(atPath: script.path),
-              let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+              let python = BundledRuntime.python else {
             throw CallError("Встроенный обработчик распознавания не найден.")
         }
         // Per-chunk timeout is enforced inside the adapter. This outer watchdog

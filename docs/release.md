@@ -24,6 +24,17 @@ installation on a clean Mac or experimental native-driver acceptance.
 
 ## Prepare a local installer
 
+For the complete Apple Silicon source installer, run `bash install.sh --prepare-only`
+or `make complete-installer`. It downloads SHA-256-pinned runtime/model inputs,
+bundles Python and media dependencies, runs `make verify`, `make build`, and
+`make test`, and creates a package with the mandatory default driver. The runtime
+manifest is checked both before packaging and in the expanded package. The command
+prints the output directory and leaves installed apps/audio services intact.
+Without `--prepare-only`, installation requests administrator approval and refuses
+to replace an active Metaxy process. See [installation](install.md).
+
+The following smaller workflow is retained for developer/custom-runtime packages.
+
 `make installer` / `make release` builds the app and the default BlackHole-derived
 GPL driver as two components. It does not install them or restart audio services
 on the build Mac. Matching driver source is included inside the package and as a

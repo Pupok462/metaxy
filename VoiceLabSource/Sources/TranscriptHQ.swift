@@ -18,7 +18,7 @@ struct TranscriptHQConfiguration: Sendable {
     static func configured(environment: [String: String] = ProcessInfo.processInfo.environment,
                            defaults: UserDefaults = .standard) throws -> Self {
         func value(_ key: String) -> String? { environment[key] ?? defaults.string(forKey: key) }
-        guard let runtime = value("VOICE_LAB_PYTHON") ?? ["/opt/homebrew/bin/python3", "/usr/bin/python3"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }),
+        guard let runtime = value("VOICE_LAB_PYTHON") ?? BundledRuntime.python,
               let script = value("VOICE_LAB_TRANSCRIBE_SCRIPT") ?? Bundle.main.resourceURL?.appendingPathComponent("Transcriber/transcribe.py").path,
               runtime.hasPrefix("/"), script.hasPrefix("/") else {
             throw CallError("Локальный Python не найден. Открой настройки обработки встречи.")

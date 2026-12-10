@@ -35,6 +35,17 @@ def main():
     parser.add_argument("destination", type=Path)
     args = parser.parse_args()
     supplied = os.environ.get("VOICE_LAB_ASR_RUNTIME")
+    if supplied and (Path(supplied) / 'full-runtime.json').is_file():
+        source = Path(supplied).resolve()
+        from runtime_validation import validate_runtime
+        manifest = validate_runtime(source)
+        from assemble_runtime import clone
+        shutil.copytree(source, args.destination, symlinks=True, copy_function=clone)
+        (args.destination / 'runtime.json').write_text(json.dumps({
+            'schema_version': 1, 'available': True, 'profile': manifest['profile'],
+            'minimum_macos': manifest['minimum_macos'],
+            'files': manifest['files']}, indent=2) + '\n')
+        return
     local_runtime = Path(__file__).resolve().parent.parent / "VoiceLabSource/TranscriberRuntime"
     resources = Path("/Applications/OpenWhispr.app/Contents/Resources")
     files = runtime_files(supplied, local_runtime, resources)

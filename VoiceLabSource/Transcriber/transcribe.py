@@ -79,8 +79,11 @@ from pipeline import (  # noqa: E402
 BIN = os.environ.get("VOICE_LAB_ASR_RUNTIME", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "TranscriberRuntime"))
 
 
-MODELS = os.path.expanduser("~/Library/Application Support/LiveCallTranslator/Models")
-if not os.path.isfile(os.path.join(MODELS, "ggml-large-v3.bin")):
+MODELS = os.path.join(BIN, 'models')
+DEFAULT_MODEL = 'ggml-large-v3-turbo.bin' if os.path.isfile(os.path.join(MODELS, 'ggml-large-v3-turbo.bin')) else 'ggml-large-v3.bin'
+if not os.path.isfile(os.path.join(MODELS, DEFAULT_MODEL)):
+    MODELS = os.path.expanduser("~/Library/Application Support/LiveCallTranslator/Models")
+if not os.path.isfile(os.path.join(MODELS, DEFAULT_MODEL)):
     # Existing model is reused read-only; all new results belong to VoiceLab.
     MODELS = os.path.expanduser("~/.cache/openwhispr/whisper-models")
 
@@ -135,7 +138,8 @@ def duration(path):
             return audio.getnframes() / audio.getframerate()
     except (wave.Error, EOFError):
         pass
-    exe = shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
+    bundled = os.path.join(BIN, 'ffprobe')
+    exe = bundled if os.path.isfile(bundled) else shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
     out = subprocess.run(
         [exe, "-v", "error", "-show_entries", "format=duration",
          "-of", "default=nw=1:nk=1", path],
@@ -479,7 +483,7 @@ def main():
                     help="куда класть результат (по умолчанию рядом с записью)")
     ap.add_argument("-l", "--language", default="ru",
                     help="язык записи; 'auto' только если язык заранее неизвестен")
-    ap.add_argument("-m", "--model", default="ggml-large-v3.bin",
+    ap.add_argument("-m", "--model", default=DEFAULT_MODEL,
                     help="ggml-large-v3.bin (точнее) или ggml-large-v3-turbo.bin (быстрее)")
     ap.add_argument("-s", "--speakers", type=int, default=0,
                     metavar="N",

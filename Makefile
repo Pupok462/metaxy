@@ -1,8 +1,8 @@
 SHELL := /bin/zsh
 .DEFAULT_GOAL := help
-.PHONY: help status build test verify release developer-release driver driver-native installer ui-qa icon clean
+.PHONY: help status build test verify release developer-release driver driver-native installer complete-installer ui-qa icon clean
 help:
-	@printf '%s\n' 'make status   Compare an app with the current source inputs' 'make build    Build, sign and run offline tests' 'make test     Run offline tests on the built app' 'make verify   Check publication inputs, localization and packaging guards' 'make release  Build a local app + driver installer and matching source archives' 'make installer  Alias workflow for the same local installer' 'make developer-release  Build a developer archive including app sources' 'make driver   Build/test the GPL driver and its standalone package' 'make ui-qa    Prepare the native UI test launcher' 'make icon     Regenerate the app icon from vector geometry' 'make clean    Remove rebuildable compiler cache only'
+	@printf '%s\n' 'make status   Compare an app with the current source inputs' 'make build    Build, sign and run offline tests' 'make test     Run offline tests on the built app' 'make verify   Check publication inputs, localization and packaging guards' 'make release  Build a local app + driver installer and matching source archives' 'make installer  Alias workflow for the same local installer' 'make complete-installer  Prepare app, driver, tools and baseline models' 'make developer-release  Build a developer archive including app sources' 'make driver   Build/test the GPL driver and its standalone package' 'make ui-qa    Prepare the native UI test launcher' 'make icon     Regenerate the app icon from vector geometry' 'make clean    Remove rebuildable compiler cache only'
 status:
 	python3 scripts/build_status.py
 build:
@@ -27,6 +27,8 @@ driver-native:
 	python3 MetaxyNativeDriver/build.py package --profile development --output "$(NATIVE_DRIVER_OUTPUT)"
 installer: verify build
 	python3 scripts/package_installer.py
+complete-installer:
+	bash install.sh --prepare-only
 ui-qa:
 	cd VoiceLabSource && ./prepare-ui-qa.sh
 icon:

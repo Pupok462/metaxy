@@ -20,4 +20,17 @@ The README screenshot is a synthetic native UI fixture produced by Metaxy, using
 
 Xcode, the macOS SDK and system frameworks are build/runtime prerequisites under Apple's terms; they are not vendored. Python 3 is a separate runtime. Whisper, sherpa-onnx, ONNX models, ffmpeg, Ollama, OpenWhispr-supplied binaries and any downloaded ASR/LLM/TTS models have their own licenses. They are **not part of this source export**. Local discovery by the build script does not grant redistribution rights. Review every supplied runtime and model before packaging.
 
+The complete **source installer** downloads pinned public inputs listed in
+[`scripts/runtime-lock.json`](scripts/runtime-lock.json): Python Build Standalone
+(PSF and its component licenses), whisper.cpp / Whisper / Silero VAD (MIT),
+sherpa-onnx (Apache-2.0), ONNX Runtime and the selected segmentation model (MIT),
+3D-Speaker CAMPPlus (Apache-2.0), llama.cpp (MIT), and Qwen3-4B-GGUF (Apache-2.0).
+Notices from those downloads are retained in the generated runtime. FFmpeg is
+copied from the installer's Homebrew build with all non-system libraries,
+license files, exact formula and receipt records; configurations marked
+`--enable-nonfree` are rejected. Formulas identify versions and source recipes.
+These records alone are **not a complete corresponding-source distribution**
+for a public prebuilt FFmpeg/dependency download. Prepare the required exact
+sources and review component obligations before publishing such binaries.
+
 OpenAI, ElevenLabs and other external providers are optional services, not bundled source dependencies. Their trademarks and service terms belong to their respective owners. Metaxy is not affiliated with those providers or Apple.

@@ -14,9 +14,10 @@ import Foundation
         var keys: [String: String] = [:]
         do {
             try settingsFlow(check: check)
-            check(try ModelConnectionsStore.sttConfiguration(for: .dictation, defaults: defaults).adapter == .appleSpeech, "new dictation uses Apple locally")
-            check(try ModelConnectionsStore.sttConfiguration(for: .meetingTranscription, defaults: defaults).adapter == .appleSpeech, "new meeting uses Apple")
-            check(try ModelConnectionsStore.diarizationConfiguration(defaults: defaults).adapter == "sherpaONNX", "shared local diarization enabled with Apple")
+            let localAdapter: STTAdapterKind = BundledRuntime.asrModel == nil ? .appleSpeech : .whisperCLI
+            check(try ModelConnectionsStore.sttConfiguration(for: .dictation, defaults: defaults).adapter == localAdapter, "new dictation uses installed local speech backend")
+            check(try ModelConnectionsStore.sttConfiguration(for: .meetingTranscription, defaults: defaults).adapter == localAdapter, "new meeting uses installed local speech backend")
+            check(try ModelConnectionsStore.diarizationConfiguration(defaults: defaults).adapter == "sherpaONNX", "shared local diarization enabled")
             var old = ModelConnectionsStore.initial(defaults: defaults)
             old.schemaVersion = 1
             old.connections.removeAll { $0.adapter.isDiarization }; old.bindings.removeValue(forKey: DiarizationConfiguration.task)
@@ -52,7 +53,7 @@ import Foundation
             let bytes = defaults.data(forKey: ModelConnectionsStore.storageKey)!
             let json = String(decoding: bytes, as: UTF8.self)
             check(!json.contains("fixture-first") && !json.contains("fixture-second"), "snapshot contains no secrets")
-            check(store.connection(for: "dictation")?.adapter == .appleSpeech, "adding does not activate a connection")
+            check(store.connection(for: "dictation")?.adapter.rawValue == localAdapter.rawValue, "adding does not activate a connection")
             try store.assign(first.id, to: "dictation")
             let running = try ModelConnectionsStore.sttConfiguration(for: .dictation, defaults: defaults)
             check(running.connectionID == first.id && running.model == "speech-model", "runtime resolves assigned task")

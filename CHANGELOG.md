@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.7 (116) — complete Mac source installer
+
+- Add `bash install.sh` to download and verify the complete baseline runtime, build/test the app and package it with the mandatory virtual microphone. `--prepare-only` preserves the active app and audio system.
+- Include portable Python, Whisper large-v3-turbo, speaker-separation models, a private on-demand Qwen3-4B text server and a relocated FFmpeg dependency closure. New complete installations default to bundled Whisper; existing settings remain in effect.
+- File translation uses the bundled text model when no backend was explicitly configured. Live translation and paid voice services retain their provider requirements.
+- Keep source installation independent of paid Apple Developer membership. Downloaded notarized binary releases and clean-Mac driver/call acceptance remain separate release checks.
+
 ## 0.14.7 (115) — public-source preparation
 
 - Added user-focused English and Russian setup guides, a synthetic interface preview, issue forms and contributor guidance.

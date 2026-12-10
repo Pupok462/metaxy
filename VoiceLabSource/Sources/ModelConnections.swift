@@ -203,11 +203,11 @@ struct ModelConnectionsDocument: Codable, Equatable, Sendable {
         var whisper = ModelConnectionRecord(adapter: .whisperCLI)
         whisper.id = UUID(uuidString: "00000000-0000-4000-8000-000000000002")!
         let legacy = defaults.string(forKey: "VOICE_LAB_ASR_MODEL") ?? ""
-        whisper.model = legacy.isEmpty ? "large-v3" : legacy
+        whisper.model = legacy.isEmpty ? (BundledRuntime.asrModel?.path ?? "large-v3") : legacy
         whisper.locale = defaults.string(forKey: "VOICE_LAB_ASR_LANGUAGE") ?? "auto"
         var document = ModelConnectionsDocument(connections: [apple, whisper], bindings: [
-            STTTaskKind.dictation.rawValue: apple.id,
-            STTTaskKind.meetingTranscription.rawValue: legacy.isEmpty ? apple.id : whisper.id])
+            STTTaskKind.dictation.rawValue: BundledRuntime.asrModel == nil ? apple.id : whisper.id,
+            STTTaskKind.meetingTranscription.rawValue: legacy.isEmpty && BundledRuntime.asrModel == nil ? apple.id : whisper.id])
         addDefaultDiarization(to: &document)
         // Read existing profiles without rewriting the pipeline or granting new trust.
         // The current processor stays active until the user explicitly applies a connection.

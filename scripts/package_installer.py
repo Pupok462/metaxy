@@ -16,6 +16,9 @@ import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
 
+from assemble_runtime import sha
+from runtime_validation import validate_runtime
+
 ROOT = Path(__file__).resolve().parents[1]
 APP_ID = 'local.vladimir.livecalltranslator.studio.next'
 DRIVER_ID = 'audio.between.VirtualMicrophone.pkg'
@@ -101,7 +104,8 @@ def check_payload(expanded: Path, expected_app: Path, source: Path) -> None:
                 raise ValueError(f'Unexpected installer payload: {relative}')
             # The bundled Python transcriber remains a runtime resource. No Swift
             # application sources or repository export belong in customer packages.
-            if path.suffix in ('.swift', '.c', '.h'):
+            python_runtime_source = '/TranscriberRuntime/python/' in relative and path.suffix in ('.c', '.h')
+            if path.suffix in ('.swift', '.c', '.h') and not python_runtime_source:
                 raise ValueError(f'Application/development source leaked into installer: {relative}')
     packaged_app = application_payload / 'Applications/Metaxy.app'
     run('codesign', '--verify', '--strict', packaged_app)
@@ -126,9 +130,15 @@ def main() -> None:
     parser.add_argument('--driver-profile', choices=['legacy', 'native'], default='legacy', help='Native requires explicit opt-in; legacy remains the release default')
     parser.add_argument('--profile', choices=['development', 'production'], default='development')
     parser.add_argument('--driver-identity', help='Developer ID Application identity for explicit native production builds')
+    parser.add_argument('--require-complete-runtime', action='store_true', help='Reject packages without Python, tools and every baseline model')
     args = parser.parse_args()
     app = args.app.resolve()
     metadata = validate_app(app)
+    runtime = app / 'Contents/Resources/TranscriberRuntime'
+    complete = validate_runtime(runtime) if args.require_complete_runtime else None
+    minimum_os = metadata['LSMinimumSystemVersion']
+    if complete and minimum_os != complete['minimum_macos']:
+        raise ValueError('Application and runtime macOS requirements differ')
     version, build = metadata['CFBundleShortVersionString'], metadata['CFBundleVersion']
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     output = (args.output or ROOT / 'dist' / f'Metaxy-{version}-{build}-local-{stamp}').resolve()
@@ -179,7 +189,7 @@ def main() -> None:
         ET.SubElement(distribution, 'options', {'customize': 'never', 'require-scripts': 'false', 'hostArchitectures': 'arm64'})
         ET.SubElement(distribution, 'domains', {'enable_localSystem': 'true', 'enable_currentUserHome': 'false', 'enable_anywhere': 'false'})
         ET.SubElement(distribution, 'volume-check').append(ET.Element('allowed-os-versions'))
-        ET.SubElement(distribution.find('volume-check/allowed-os-versions'), 'os-version', {'min': '15.0'})
+        ET.SubElement(distribution.find('volume-check/allowed-os-versions'), 'os-version', {'min': minimum_os})
         ET.SubElement(distribution, 'readme', {'file': 'ReadMe.txt', 'mime-type': 'text/plain'})
         outline = ET.SubElement(distribution, 'choices-outline')
         for identifier, filename, label in ((APP_ID + '.pkg', app_package.name, 'Metaxy application'),
@@ -199,18 +209,25 @@ def main() -> None:
         expanded = work / 'expanded'
         run('pkgutil', '--expand-full', product, expanded)
         check_payload(expanded, app, source)
+        if complete:
+            payload = next(p for p in expanded.glob('*.pkg/Payload') if (p / 'Applications/Metaxy.app').is_dir())
+            validate_runtime(payload / 'Applications/Metaxy.app/Contents/Resources/TranscriberRuntime')
         shutil.copy2(product, output / product.name)
         shutil.copy2(source, output / source.name)
         application_source(app, output, version, build)
         shutil.copy2(ROOT / 'LICENSE', output / 'LICENSE')
         shutil.copy2(ROOT / 'THIRD_PARTY_NOTICES.md', output / 'THIRD_PARTY_NOTICES.md')
-        artifacts = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in output.iterdir()}
+        artifacts = {p.name: sha(p) for p in output.iterdir()}
         report = {'status': 'local-package-verified', 'app_version': version, 'app_build': build,
                   'driver_version': '0.1.0', 'driver_name': 'Metaxy', 'swift_application_source_included': False,
                   'application_source_sidecar': True, 'source_license': 'GPL-3.0-only',
                   'bundled_python_transcriber_included': (app / 'Contents/Resources/Transcriber').is_dir(),
                   'bundled_asr_runtime_available': json.loads((app / 'Contents/Resources/TranscriberRuntime/runtime.json').read_text()).get('available', False),
                   'driver_source_included': True, 'components': 2, 'driver_required': True, 'installed_on_this_mac': False,
+                  'complete_runtime': bool(complete), 'runtime_profile': complete['profile'] if complete else 'development',
+                  'bundled_python': bool(complete), 'bundled_translation_model': bool(complete),
+                  'package_bytes': product.stat().st_size,
+                  'minimum_macos': minimum_os,
                   'public_distribution_licensing': 'GPL-3.0-only; supplied runtimes/models require separate review', 'notarized': False, 'sha256': artifacts}
         (output / 'PackageReport.json').write_text(json.dumps(report, indent=2) + '\n')
     print(output)

@@ -3,11 +3,11 @@ set -euo pipefail
 cd "${0:A:h}"
 export LC_ALL=C
 version=0.14.7
-build_number=115
+build_number=116
 resources=(Resources/drop-on.wav Resources/drop-off.wav Resources/Monologue-ru.pcm Resources/Metaxy.icns Resources/Metaxy-Black.icns Resources/Orbit.svg Resources/Orbit-Blue.svg Resources/SwitchSmoke.wav Resources/ProviderSmoke-ru.pcm Resources/ProviderSmoke-en.pcm Resources/Localizations.json Resources/TestAudioProvenance.json)
 localized_resources=(Resources/*.lproj/InfoPlist.strings)
 transcriber=(Transcriber/*.py Transcriber/processors/*/*.json Transcriber/processors/*/*.txt)
-inputs=(build.sh package-release.sh prepare-ui-qa.sh ../LICENSE ../THIRD_PARTY_NOTICES.md ../scripts/prepare_transcriber_runtime.py Tools/generate-orbit-icon.sh Tools/GenerateOrbitIcon.swift Sources/*.swift "${resources[@]}" "${localized_resources[@]}" "${transcriber[@]}")
+inputs=(build.sh package-release.sh prepare-ui-qa.sh ../LICENSE ../THIRD_PARTY_NOTICES.md ../scripts/prepare_transcriber_runtime.py ../scripts/assemble_runtime.py ../scripts/runtime_validation.py ../scripts/runtime-lock.json Tools/generate-orbit-icon.sh Tools/GenerateOrbitIcon.swift Sources/*.swift "${resources[@]}" "${localized_resources[@]}" "${transcriber[@]}")
 case "${1:-}" in
   --version) print -r -- "$version"; exit 0 ;;
   --build-number) print -r -- "$build_number"; exit 0 ;;
@@ -64,6 +64,19 @@ for source in "${transcriber[@]}"; do
   cp -- "$source" "$APP/Contents/Resources/$source"
 done
 python3 ../scripts/prepare_transcriber_runtime.py "$APP/Contents/Resources/TranscriberRuntime"
+python3 - "$APP" <<'PY_MINIMUM_OS'
+import json
+from pathlib import Path
+import plistlib
+import sys
+app = Path(sys.argv[1])
+runtime = json.loads((app / 'Contents/Resources/TranscriberRuntime/runtime.json').read_text())
+if 'minimum_macos' in runtime:
+    path = app / 'Contents/Info.plist'
+    metadata = plistlib.loads(path.read_bytes())
+    metadata['LSMinimumSystemVersion'] = runtime['minimum_macos']
+    path.write_bytes(plistlib.dumps(metadata))
+PY_MINIMUM_OS
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
 show_test_failure() {

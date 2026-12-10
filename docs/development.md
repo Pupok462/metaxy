@@ -55,8 +55,10 @@ make test
 ```
 
 The optional runtime flag permits offline source/native verification without
-redistributing ASR binaries. For actual transcription, supply the runtime in
-[setup](getting-started.md#local-transcription) and test it separately. UI fixtures
+redistributing ASR binaries. For a complete package with the pinned runtime and
+models, use `bash install.sh --prepare-only`; it keeps the running app intact.
+For a custom runtime, follow [setup](getting-started.md#local-transcription) and
+test it separately. UI fixtures
 run as separate processes. Record graphical UI, live-call, provider and driver
 checks separately; offline tests do not establish those results.
 

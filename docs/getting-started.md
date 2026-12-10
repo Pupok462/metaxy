@@ -1,8 +1,16 @@
 # Build and first conversation
 
-Metaxy currently ships as source. No signed, notarized public installer is available. Requirements: Apple Silicon, macOS 15+, Xcode with macOS 26 SDK or newer, accepted Xcode license, command-line tools, Python 3 and Git.
+Metaxy currently ships as source. On an Apple Silicon Mac, run this from the repository root:
 
-## Build
+```bash
+bash install.sh
+```
+
+The command prepares the build tools, isolated Python, Whisper, local text model, speaker models, media tools, app and virtual microphone driver. macOS asks for administrator approval and permissions; restart after installing the driver. Allow about 4.3 GB of downloads and at least 35 GB of free build space. See [complete installation](install.md) for requirements, verification and `--prepare-only`. No signed, notarized public binary is available yet.
+
+## Development build
+
+Requirements: Apple Silicon, macOS 15+, Xcode with macOS 26 SDK or newer, accepted Xcode license, command-line tools, Python 3 and Git. This smaller workflow is for developers checking the interface:
 
 From the repository root:
 
@@ -17,7 +25,7 @@ open Metaxy.app
 
 ## Local transcription
 
-The app bundles the Python file pipeline. It also needs a compatible local runtime and a Whisper GGML model for local ASR. The runtime preparation script **does not download** tools or models. It accepts `VOICE_LAB_ASR_RUNTIME`, or discovers the local `VoiceLabSource/TranscriberRuntime` directory / an installed OpenWhispr runtime. Review the tools' licenses before redistributing them. See [runtime preparation](../scripts/prepare_transcriber_runtime.py) and [pipeline documentation](../VoiceLabSource/Transcriber/README.md).
+The complete installer includes the Python pipeline, Whisper large-v3-turbo, speaker models and Qwen3-4B for local file translation. For a custom development build, `prepare_transcriber_runtime.py` accepts `VOICE_LAB_ASR_RUNTIME`, or discovers the local `VoiceLabSource/TranscriberRuntime` directory / an installed OpenWhispr runtime. That compatibility helper itself does not download models; `install.sh` assembles the complete runtime. Review the tools' licenses before redistributing binaries. See [pipeline documentation](../VoiceLabSource/Transcriber/README.md).
 
 ```bash
 VOICE_LAB_ASR_RUNTIME=/absolute/path/to/compatible/runtime make build
@@ -46,7 +54,7 @@ Drop a file onto Orbiz, or open **Recording and processing → Voice message or 
 | No incoming audio/captions | Selected call app, enabled direction, macOS audio-capture permission, provider readiness |
 | Others cannot hear the translation | Call app microphone is Metaxy; virtual driver installed; correct physical microphone in Devices |
 | Silence after switching models | Provider validation and Call readiness; use **Reconnect translation** in the menu |
-| Local transcription unavailable | Runtime and model installed; optional source build alone does not bundle them |
+| Local transcription unavailable | Use the complete installer; an optional interface-only development build does not bundle models |
 | Provider rejected the key | Key belongs to the selected provider and has access/credit; never paste it into an issue |
 | Build fails before compilation | Xcode selection/license, SDK version and Python 3; report the first redacted error |
 

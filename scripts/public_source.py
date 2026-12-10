@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = (
     '.gitignore', '.gitattributes', '.editorconfig', 'agentsmesh.yaml', '.agentsmesh/rules/_root.md', 'README.md', 'DESIGN.md', 'CHANGELOG.md',
-    'CONTRIBUTING.md', 'SECURITY.md', 'LICENSE', 'README.ru.md', 'THIRD_PARTY_NOTICES.md', 'Makefile', 'Install_BlackHole.command',
+    'CONTRIBUTING.md', 'SECURITY.md', 'LICENSE', 'README.ru.md', 'THIRD_PARTY_NOTICES.md', 'Makefile', 'Install_BlackHole.command', 'install.sh',
     'VoiceLabSource/build.sh', 'VoiceLabSource/package-release.sh',
     'VoiceLabSource/prepare-ui-qa.sh', 'VoiceLabSource/Tools/GenerateOrbitIcon.swift',
     'VoiceLabSource/Tools/generate-orbit-icon.sh', 'VoiceLabSource/Resources/Monologue-ru.pcm',
@@ -46,7 +46,7 @@ PATTERNS = ('VoiceLabSource/Sources/*.swift', 'VoiceLabSource/Resources/*.lproj/
             'MetaxyNativeDriver/qa/*.json', 'MetaxyNativeDriver/qa/coverage-revision-03/*.md',
             'MetaxyNativeDriver/tools/lifecycle/*.py', 'MetaxyNativeDriver/tools/lifecycle/*.cpp',
             'MetaxyNativeDriver/tools/lifecycle/*.mm', 'MetaxyNativeDriver/tools/lifecycle/*.md',
-            'scripts/*.py', '.github/workflows/*.yml', '.github/ISSUE_TEMPLATE/*.yml',
+            'scripts/*.py', 'scripts/*.json', '.github/workflows/*.yml', '.github/ISSUE_TEMPLATE/*.yml',
             '.github/PULL_REQUEST_TEMPLATE.md', '.github/dependabot.yml', '.github/release.yml')
 DRIVER_FILES = ('MetaxyConfig.h', 'GenerateIcon.swift', 'SmokeTest.c', 'build.py',
                 'LICENSE', 'README.md', 'UPSTREAM.md', 'upstream/BlackHole.c', 'upstream/VERSION')

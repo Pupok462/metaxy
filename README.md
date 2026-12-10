@@ -9,9 +9,9 @@ Metaxy translates the other person's speech into your headphones or captions, an
 ![Metaxy floating controls and settings](docs/assets/metaxy-interface.png)
 *Native interface in a synthetic demonstration. No real call or personal data; the preview uses Reduce Transparency material.*
 
-**Early development · Apple Silicon · macOS 15+ · GPLv3**
+**Early development · Apple Silicon · macOS 26+ · GPLv3**
 
-The source is available to build. There is **no signed, notarized public installer yet**. Local packages are for development; a successful build does not certify a live call or every provider. See the [release status](docs/release.md).
+The source installer builds Metaxy on your Mac and includes the virtual microphone, Python, speech and translation models. There is **no signed, notarized public binary download yet**. See the [installation details](docs/install.md) and [release status](docs/release.md).
 
 ## What you can do
 
@@ -24,23 +24,21 @@ The source is available to build. There is **no signed, notarized public install
 
 Bring your own provider accounts. Metaxy is free software; external APIs may charge separately. Audio or text goes to the provider you select. Keys are stored in macOS Keychain. [How data is handled →](docs/privacy.md)
 
-## Try the source build
+## Install on Mac
 
-You need an **Apple Silicon Mac**, **macOS 15 or newer**, Xcode with the **macOS 26 SDK or newer**, its command-line tools and accepted license, Python 3 and Git.
+From a downloaded or cloned source checkout, run one command:
 
 ```bash
-git clone https://github.com/Pupok462/metaxy.git
-cd metaxy
-make verify
-VOICE_LAB_ASR_RUNTIME_OPTIONAL=1 make build
-open Metaxy.app
+bash install.sh
 ```
 
-This allows a build when no local speech-recognition runtime is available; an already installed compatible runtime is reused. You can explore the interface and configure live providers. Local file transcription also needs the [ASR runtime and a model](docs/getting-started.md#local-transcription).
+**Apple Silicon · macOS 26+ · 8 GB RAM minimum (16 GB recommended) · 35 GB free disk.** Building requires macOS SDK 26+; the script opens Apple's tools installer if missing and explains when an update is needed. It installs Homebrew build dependencies, verifies downloads, builds/tests Metaxy, and creates a package containing the app, driver and all baseline models. About 4.3 GB of models are downloaded. No Python or Ollama setup is required. Source installation does not require a paid Apple Developer account.
+
+macOS asks for an administrator password and permissions. Restart after installing the audio driver. The installer refuses to replace a running Metaxy. Use `bash install.sh --prepare-only` to produce a package without installing it. [Full procedure, offline features and limitations →](docs/install.md)
 
 1. Open **Models / Connections** and configure a provider for the direction you need.
 2. Choose your language, the other person's language and the call application. Grant the requested macOS microphone/audio permissions.
-3. For translated microphone audio, install the [virtual microphone](docs/virtual-microphone.md), then select **Metaxy** as the microphone in your call app. Keep headphones or speakers as its output.
+3. The installer includes the [virtual microphone](docs/virtual-microphone.md). Select **Metaxy** as the microphone in your call app. Keep headphones or speakers as its output.
 4. Start a session from Orbiz and check **Call readiness** before a conversation. Enable recording only with participants' consent.
 
 [Detailed setup and troubleshooting →](docs/getting-started.md) · [Быстрый старт на русском →](docs/quick-start.ru.md)
