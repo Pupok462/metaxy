@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — documentation
+
+- Run the public install command through Bash explicitly, so it also works from zsh and fish. Application build 125 is unchanged.
+
 ## 0.14.7 (125) — 2026-12-11
 
 - Open saved call reviews directly from recording settings, so past reviews remain reachable after the completion notification closes.

@@ -18,10 +18,10 @@ https://github.com/user-attachments/assets/57d8d23f-d60d-4083-8357-3ab51f84652a
 
 ## Установить на Mac
 
-Выполни одну команду в Терминале:
+Выполни одну команду в Терминале (Bash, zsh или fish):
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)
+bash -c 'bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)'
 ```
 
 **Apple Silicon · целевая macOS 15+ · 3 ГБ для сборки.** Для сборки нужен SDK macOS 26+: скрипт откроет установку инструментов Apple, если их нет, и сообщит, если требуется обновление. Он проверит портативный Python, соберёт и проверит Metaxy, затем подготовит пакет с приложением и драйвером. Python — небольшая служебная зависимость, а не движок моделей; Homebrew, Ollama, FFmpeg и модели не устанавливаются. Платная учётная запись Apple Developer для установки из исходников не требуется. Запуск на macOS до 26 пока не проверен.

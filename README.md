@@ -18,10 +18,10 @@ The source installer builds Metaxy on your Mac and includes the virtual micropho
 
 ## Install on Mac
 
-Run one command in Terminal:
+Run one command in Terminal (Bash, zsh or fish):
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)
+bash -c 'bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)'
 ```
 
 **Apple Silicon · macOS 15+ target · 3 GB free build space.** Building requires macOS SDK 26+; the script opens Apple's tools installer if missing and explains when an update is needed. It verifies portable Python, builds/tests Metaxy, and creates a package containing the app and driver. Python is a small service dependency, not a model runtime; no Homebrew, Ollama, FFmpeg or model installation is performed. Source installation does not require a paid Apple Developer account. Runtime compatibility before macOS 26 has not yet been tested.
