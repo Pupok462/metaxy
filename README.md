@@ -6,23 +6,14 @@
 
 Metaxy translates the other person's speech into your headphones or captions, and can send your translated voice into a call. A small floating control, **Orbiz**, keeps the conversation within reach. You can also drop an audio or video file onto it to transcribe, translate, subtitle or dub it.
 
-![Metaxy floating controls and settings](docs/assets/metaxy-interface.png)
-*Native interface in a synthetic demonstration. No real call or personal data; the preview uses Reduce Transparency material.*
+[![Watch the 26-second Metaxy demo](docs/assets/metaxy-demo.jpg)](https://github.com/Pupok462/metaxy/releases/download/demo-2026-12-10/Metaxy-demo.mp4)
+<p align="center"><a href="https://github.com/Pupok462/metaxy/releases/download/demo-2026-12-10/Metaxy-demo.mp4"><strong>▶ Watch the 26-second demo</strong></a> · <a href="https://github.com/Pupok462/metaxy/releases/tag/demo-2026-12-10">1080p60 version</a></p>
+
+*Staged presentation with original recordings and AI-generated translated voices (OpenAI GPT Live: cedar / marin). This is not a latency benchmark.*
 
 **Early development · Apple Silicon · macOS 15+ · GPLv3**
 
 The source installer builds Metaxy on your Mac and includes the virtual microphone and service Python. It does not download models or inference engines. Connect your own local or remote provider. There is **no signed, notarized public binary download yet**. See the [installation details](docs/install.md) and [release status](docs/release.md).
-
-## What you can do
-
-| In a conversation | After a conversation |
-| --- | --- |
-| Hear translated speech and read live captions | Keep original recordings and transcripts in meeting folders |
-| Translate your microphone into the call | Run local transcription and optional text cleanup/review |
-| Choose languages and providers for each direction | Turn dropped audio/video into text, translated speech, subtitles or a dub |
-| Keep Orbiz floating or dock it to a screen edge | Choose a local or external processor for supported file tasks |
-
-Bring your own provider accounts. Metaxy is free software; external APIs may charge separately. Audio or text goes to the provider you select. Keys are stored in macOS Keychain. [How data is handled →](docs/privacy.md)
 
 ## Install on Mac
 
@@ -42,6 +33,36 @@ macOS asks for an administrator password and permissions. Restart after installi
 4. Start a session from Orbiz and check **Call readiness** before a conversation. Enable recording only with participants' consent.
 
 [Detailed setup and troubleshooting →](docs/getting-started.md) · [Быстрый старт на русском →](docs/quick-start.ru.md)
+
+## A look inside
+
+### Keep the conversation close
+
+Orbiz floats above your work or docks at the screen edge. Choose what you hear and what the other person receives, then start a session with your languages and provider.
+
+<p align="center"><img src="docs/assets/metaxy-conversations-en.png" width="300" alt="Metaxy's five-sector floating Orbiz control" /></p>
+
+### Read along in both directions
+
+Live captions keep the latest phrases in view, with separate incoming and outgoing speech. Show the original text alongside a translation when available.
+
+<p align="center"><img src="docs/assets/metaxy-captions-en.png" width="640" alt="Native floating captions with a sample Russian translation" /></p>
+
+### Drop a file, choose the result
+
+Drop audio or video onto Orbiz. Choose a labelled transcript, text translation, spoken translation, subtitles or multi-voice dub. Processing uses the providers and optional tools you configure; video conversion requires FFmpeg separately.
+
+<p align="center"><img src="docs/assets/metaxy-files-en.png" width="640" alt="Video processing page with transcript, captions and multi-voice translation modes" /></p>
+
+### Bring your own API
+
+Connect a supported local server or remote service. Set the endpoint and model for each task; keep credentials in macOS Keychain. Metaxy does not bundle models or download them in the background.
+
+<p align="center"><img src="docs/assets/metaxy-api-en.png" width="640" alt="Recognition API settings with a synthetic endpoint and model name" /></p>
+
+*Screenshots of the native macOS windows in build 119, using sample data in an isolated app process. Window margins are cropped; the interface is not redrawn. No real call, private endpoint or credentials are shown.*
+
+Bring your own provider accounts. Metaxy is free software; external APIs may charge separately. Audio or text goes to the provider you select. [How data is handled →](docs/privacy.md)
 
 ## Choose your models
 

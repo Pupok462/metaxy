@@ -31,7 +31,16 @@ REQUIRED = (
     'scripts/public_source.py', 'scripts/review_monitor.py', '.github/workflows/ci.yml',
     'VoiceLabSource/Resources/TestAudioProvenance.json', 'scripts/generate_test_audio.py',
 )
-OPTIONAL = ('LICENSE.md', 'docs/assets/metaxy-interface.png', 'docs/assets/social-preview.png')
+OPTIONAL = ('LICENSE.md', 'docs/assets/metaxy-interface.png', 'docs/assets/social-preview.png',
+            'docs/assets/metaxy-demo.jpg',
+            'docs/assets/metaxy-conversations-en.png',
+            'docs/assets/metaxy-captions-en.png',
+            'docs/assets/metaxy-files-en.png',
+            'docs/assets/metaxy-api-en.png',
+            'docs/assets/metaxy-conversations-ru.png',
+            'docs/assets/metaxy-captions-ru.png',
+            'docs/assets/metaxy-files-ru.png',
+            'docs/assets/metaxy-api-ru.png')
 PATTERNS = ('VoiceLabSource/Sources/*.swift', 'VoiceLabSource/Resources/*.lproj/InfoPlist.strings', 'VoiceLabSource/Transcriber/*.py',
             'VoiceLabSource/Transcriber/*.md', 'VoiceLabSource/Transcriber/processors/*/*.json',
             'VoiceLabSource/Transcriber/processors/*/*.txt', 'VoiceLabSource/Transcriber/tests/*.py',
