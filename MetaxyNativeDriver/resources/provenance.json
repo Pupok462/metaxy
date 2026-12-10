@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "copyright": "Copyright (c) 2026 Vladimir Novikov.",
-  "licenseDecision": "GPL-3.0-only; see repository LICENSE",
+  "licenseDecision": "GPL-3.0-only; see LICENSE",
   "thirdPartyCodeImported": false,
   "formalCleanRoomClaim": false,
   "inputs": [
@@ -15,6 +15,11 @@
     }
   ],
   "files": [
+    {
+      "pattern": "LICENSE",
+      "origin": "GNU GPL version 3 license text copied verbatim from repository LICENSE; no implementation imported",
+      "license": "GPL-3.0-only"
+    },
     {
       "pattern": "*.md",
       "origin": "original implementation for this task",

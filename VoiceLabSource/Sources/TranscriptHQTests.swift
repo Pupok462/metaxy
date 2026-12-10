@@ -68,14 +68,40 @@ private actor HQFinalizationGate {
         packetizer.push(Data(repeating: 0, count: 8), capturedAt: 10)
         check(probe.packets.count == 2 && probe.packets[0].capturedAt == 10 && abs((probe.packets[1].capturedAt ?? 0) - 10 - 2.0 / 24_000) < 1e-8, "packet timestamps advance by PCM sample count")
         packetizer.push(Data(repeating: 0, count: 2), capturedAt: 20)
+        packetizer.push(Data(), capturedAt: nil)
         packetizer.push(Data(repeating: 0, count: 2), capturedAt: 25)
-        check(probe.packets.last?.capturedAt == nil, "packet spanning an unexplained capture gap cannot claim a known clock")
+        check(probe.packets.count == 3 && probe.packets.last?.data.count == 2 && probe.packets.last?.capturedAt == 20, "capture gap emits the previous short span with its original clock")
+        packetizer.push(Data(repeating: 0, count: 2), capturedAt: 25 + 1.0 / 24_000)
+        check(probe.packets.last?.data.count == 4 && probe.packets.last?.capturedAt == 25 && probe.packets.reduce(0, { $0 + $1.data.count }) == 14, "new span retains its clock and every PCM byte across the gap; empty callbacks do not erase clocks")
+        packetizer.push(Data(repeating: 0, count: 2), capturedAt: nil)
+        packetizer.push(Data(repeating: 0, count: 4), capturedAt: 27)
+        check(probe.packets.suffix(2).map { $0.data.count } == [2, 4] && probe.packets[4].capturedAt == nil && probe.packets[5].capturedAt == 27, "genuinely unknown capture remains unknown without poisoning the next known span")
         packetizer.reset(); packetizer.push(Data(repeating: 0, count: 4), capturedAt: 30)
         check(probe.packets.last?.capturedAt == 30, "new capture lifetime starts from its own clock")
         wire.continuation.finish()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("hq-tests-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         do {
+            let gapWriter = try SessionRecording(directory: root, metadata: ["source": "synthetic_capture_gap"])
+            let gapWire = AsyncStream<CapturedPCM>.makeStream(bufferingPolicy: .bufferingOldest(0))
+            let gapPackets = HQPacketProbe()
+            let gapPacketizer = Packetizer(gapWire.continuation, packetBytes: 1920, onDroppedPacket: { gapPackets.append($0) })
+            gapPacketizer.push(Data(repeating: 0x21, count: 960), capturedAt: gapWriter.started + 1)
+            gapPacketizer.push(Data(repeating: 0x43, count: 1920), capturedAt: gapWriter.started + 5)
+            for packet in gapPackets.packets {
+                gapWriter.event("pcm", direction: .incoming, flow: "synthetic", track: .incomingOriginal,
+                                pcm: packet.data, pcmStartUptime: packet.capturedAt, clockSource: "synthetic_host_time")
+            }
+            gapWire.continuation.finish()
+            check(gapWriter.finish(), "packetizer gap reaches the recorder without a missing-clock failure")
+            let gapManifest = try TranscriptHQDocument.json(gapWriter.directory.appendingPathComponent("manifest.json")).0
+            let gapTrack = (gapManifest["tracks"] as! [[String: Any]])[0]
+            let gapMap = gapTrack["clock_map"] as! [[String: Any]]
+            let gapPCM = try Data(contentsOf: gapWriter.directory.appendingPathComponent("incoming-original.wav")).dropFirst(44)
+            check(gapMap.count == 2 && abs((gapMap[0]["session_start_ms"] as! Double) - 1000) < 0.001
+                  && abs((gapMap[1]["session_start_ms"] as! Double) - 5000) < 0.001
+                  && gapPCM == Data(repeating: 0x21, count: 960) + Data(repeating: 0x43, count: 1920),
+                  "recorded short tail and next span preserve the measured four-second gap and every PCM byte")
             let id = UUID()
             let writer = try SessionRecording(directory: root, metadata: ["source": "synthetic_fixture", "session_id": id.uuidString])
             writeAudio(writer); check(writer.finish(), "synthetic recorder closes")
@@ -151,6 +177,35 @@ private actor HQFinalizationGate {
             let failedTimeline = try String(contentsOf: overlap.directory.appendingPathComponent("timeline.jsonl"), encoding: .utf8)
             check((failedManifest["recording_error"] as? String)?.contains("incoming-original") == true && failedTimeline.contains("recording_failed"),
                   "recording failure retains its reason in manifest and timeline")
+            // Eight minutes of a slightly faster hardware clock, callback jitter
+            // and a real capture gap. The old forward clamp accumulated >1 ms
+            // and stopped otherwise valid recordings after a few minutes.
+            let drifting = try SessionRecording(directory: root, metadata: ["source": "real_live_session"])
+            let driftingPCM = Data(repeating: 0x21, count: 144_000)
+            let driftingStarts: [Double] = (0..<160).map { index in
+                let elapsed = Double(index) * 3_000.0 * (1.0 - 0.000007)
+                let jitter: Double = index.isMultiple(of: 2) ? 0.25 : -0.25
+                let gap: Double = index >= 80 ? 5_000.0 : 0.0
+                return 1_000.0 + elapsed + jitter + gap
+            }
+            for begin in driftingStarts {
+                drifting.event("pcm", direction: .outgoing, flow: "test", track: .outgoingOriginal,
+                               pcm: driftingPCM, pcmStartUptime: drifting.started + begin / 1_000)
+            }
+            check(drifting.finish(), "small hardware-clock drift does not accumulate into a recording failure")
+            let driftManifest = try TranscriptHQDocument.json(drifting.directory.appendingPathComponent("manifest.json")).0
+            let driftTrack = (driftManifest["tracks"] as! [[String: Any]])[0]
+            let driftMap = driftTrack["clock_map"] as! [[String: Any]]
+            let driftBytes = try Data(contentsOf: drifting.directory.appendingPathComponent("outgoing-original.wav"))
+            check(driftTrack["sample_count"] as? Int == 160 * 72_000 && driftBytes.count == 44 + 160 * driftingPCM.count
+                  && driftBytes.dropFirst(44).allSatisfy { $0 == 0x21 }, "clock rounding preserves every original PCM byte")
+            check(driftMap.count == driftingStarts.count && driftMap.enumerated().allSatisfy { index, span in
+                abs((span["session_start_ms"] as! Double) - driftingStarts[index]) < 0.00001
+                    && abs((span["session_end_ms"] as! Double) - (span["session_start_ms"] as! Double) - 3_000) <= 1
+                    && (index == 0 || (span["session_start_ms"] as! Double) >= (driftMap[index - 1]["session_end_ms"] as! Double))
+            }, "clock spans retain measured starts without overlap or more than one millisecond of tail rounding")
+            check((driftMap[80]["session_start_ms"] as! Double) - (driftMap[79]["session_end_ms"] as! Double) > 4_999,
+                  "hardware drift correction does not flatten a real capture gap")
             let disconnected = try SessionRecording(directory: root, metadata: ["source": "real_live_session"])
             let disconnectReason = "Запись прервана: физический микрофон отключён."
             disconnected.onError = { _ in SelfTests.assert(false, "capture failure must not re-enter the pause callback") }

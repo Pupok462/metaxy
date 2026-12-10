@@ -244,9 +244,20 @@ final class SessionRecording:@unchecked Sendable {
                     guard let sourceTime = pcmStartUptime ?? (synthetic ? started + previousEnd / 1000 : nil), sourceTime.isFinite else {
                         throw CallError("Нет временной метки аудио: " + track.rawValue)
                     }
-                    var begin = (sourceTime - started) * 1000
-                    guard begin >= -1, begin >= previousEnd - 1 else { throw CallError("Перекрытие часов аудио: " + track.rawValue) }
-                    begin = max(0, max(previousEnd, begin))
+                    let capturedBegin = (sourceTime - started) * 1000
+                    row["capture_start_ms"] = capturedBegin
+                    guard capturedBegin >= -1, capturedBegin >= previousEnd - 1 else { throw CallError("Перекрытие часов аудио: " + track.rawValue) }
+                    let begin = max(0, capturedBegin)
+                    if begin < previousEnd, let last = clockMaps[track]?.indices.last {
+                        // Hardware timestamps and nominal PCM duration differ slightly.
+                        // Bound that rounding at the previous packet's tail, rather than
+                        // shifting every new timestamp forward and accumulating drift.
+                        // All samples and real gaps remain intact; larger overlaps fail.
+                        guard let previousStart = clockMaps[track]?[last]["session_start_ms"] as? Double,
+                              begin > previousStart else { throw CallError("Перекрытие часов аудио: " + track.rawValue) }
+                        clockMaps[track]?[last]["session_end_ms"] = begin
+                        row["previous_clock_tail_adjustment_ms"] = previousEnd - begin
+                    }
                     let end = begin + Double(count) / 24
                     try writer.append(pcm)
                     clockMaps[track, default: []].append(["sample_start": offset, "sample_end": offset + count,

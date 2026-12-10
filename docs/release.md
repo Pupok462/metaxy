@@ -7,6 +7,38 @@ notarized public installer. Local builds/packages use ad-hoc signing. Offline
 tests and synthetic UI fixtures do not certify a real call, every provider,
 installation on a clean Mac or experimental native-driver acceptance.
 
+## Verification snapshot — 2026-12-11
+
+Build 124 passed the local source checks, 11,956 native self-checks and 196 Python
+tests (one skipped), including capture-gap and eight-minute clock-drift regressions. Its
+model-free app/runtime/driver package passed expanded-package verification. The
+previous build 122 [GitHub macOS CI run](https://github.com/Pupok462/metaxy/actions/runs/48592689504)
+also passed, including package/source verification; its development environment
+skipped nine Python tests. The local model-free package was separately verified
+with portable service Python and the default virtual microphone.
+
+The public install command previously built and tested build 119 and prepared its
+package. Installation stopped at administrator authentication; the same package
+was then installed through macOS Installer. A complete one-command installation
+of the next verified candidate is still pending.
+
+A solo Zoom check on build 121 detected the call and its end, and captured
+nonzero audio for more than four minutes. A Bluetooth microphone disconnected
+near the end and recording stopped with a capture failure. Build 122 adds durable
+failure details and offline regression coverage. After Keychain approval, a
+342-second solo Zoom check on build 122 received microphone input and provider
+audio and ended automatically when the meeting closed. Its original recording
+failed near 138 seconds with overlapping microphone timestamps. Build 123 corrects accumulated
+clock rounding and passes offline regression coverage. Its live repeat failed at
+143 seconds: a capture gap merged two partial incoming audio spans and lost their
+timestamps. Build 124 keeps these spans separate. A 276.5-second solo Zoom repeat
+completed its original recording without capture errors, with monotonic clocks on
+both tracks, and stopped automatically when the meeting ended. The microphone
+track contains audio; the incoming track is silent in this solo call. Provider
+audio returned during the initial translation phase; most of the repeat used the
+original outgoing route. Remote-party audibility, intelligible translated speech
+and a complete live first-use pass remain unverified.
+
 ## Verify a source release
 
 1. Keep version/build values centralized in `VoiceLabSource/build.sh`.

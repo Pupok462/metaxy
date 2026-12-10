@@ -47,6 +47,11 @@ After installation, restart the Mac, open Metaxy and grant the requested
 microphone/audio-capture permissions. Choose **Metaxy** as the call app's
 microphone when using outgoing translation.
 
+When updating a locally built app, macOS may ask it to access provider keys
+already saved in Keychain. Approve that request in the native macOS window.
+If connections keep loading, check for a Keychain prompt behind other windows;
+Metaxy shows a reminder while it waits.
+
 The driver retains its historical filename and IDs to preserve saved routes.
 Existing BlackHole and default audio devices are preserved. The application
 package is nonrelocatable and version-checked by macOS Installer.

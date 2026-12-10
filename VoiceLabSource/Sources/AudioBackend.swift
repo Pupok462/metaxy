@@ -305,34 +305,43 @@ final class Packetizer: @unchecked Sendable {
         push(AudioCodec.encode(resampler.push(samples, rate: rate)),routeEpoch:routeEpoch,postReleaseClock:postReleaseClock,capturedAt:capturedAt)
     }
     func push(_ data: Data,routeEpoch:UInt64?=nil,postReleaseClock:Bool=false,capturedAt:Double?=nil) {
-        guard !finished else { return }
+        guard !finished, !data.isEmpty else { return }
         if pending.count == 0 { pendingCaptureTime = capturedAt }
         else {
-            if let capturedAt, let pendingCaptureTime,
-               abs(capturedAt - (pendingCaptureTime + Double(pending.count) / 48000)) <= 0.001 {
-                // Continuation of the same capture clock, within one millisecond.
-            } else { self.pendingCaptureTime = nil }
+            let contiguous: Bool
+            if let capturedAt, let pendingCaptureTime {
+                contiguous = abs(capturedAt - (pendingCaptureTime + Double(pending.count) / 48000)) <= 0.001
+            } else { contiguous = capturedAt == nil && pendingCaptureTime == nil }
+            if !contiguous {
+                // A short packet preserves the previous span and its real clock.
+                // Joining across a capture gap would erase both known timestamps.
+                if let tail = pending.take(size: pending.count),
+                   !emit(tail, routeEpoch: routeEpoch, postReleaseClock: postReleaseClock) { return }
+                pendingCaptureTime = capturedAt
+            }
         }
         pending.append(data)
         while let frame = pending.take(size:packetBytes) {
-            let packet = CapturedPCM(data:frame,routeEpoch:routeEpoch,containsPostReleaseClock:postReleaseClock,capturedAt:pendingCaptureTime)
-            if let stamp = pendingCaptureTime { pendingCaptureTime = stamp + Double(frame.count) / 48000 }
-            switch continuation.yield(packet) {
-            case .enqueued:
-                break
-            case .dropped:
-                if let onDroppedPacket {
-                    // The local capture lane must outlive a stalled provider.
-                    onDroppedPacket(packet)
-                    continue
-                }
-                overflow()
-                return
-            default:
-                finished = true
-                return
-            }
+            if !emit(frame, routeEpoch: routeEpoch, postReleaseClock: postReleaseClock) { return }
         }
+    }
+    private func emit(_ frame: Data, routeEpoch: UInt64?, postReleaseClock: Bool) -> Bool {
+        let packet = CapturedPCM(data:frame,routeEpoch:routeEpoch,containsPostReleaseClock:postReleaseClock,capturedAt:pendingCaptureTime)
+        if let stamp = pendingCaptureTime { pendingCaptureTime = stamp + Double(frame.count) / 48000 }
+        switch continuation.yield(packet) {
+        case .enqueued:
+            return true
+        case .dropped:
+            if let onDroppedPacket {
+                // The local capture lane must outlive a stalled provider.
+                onDroppedPacket(packet)
+                return true
+            }
+            overflow()
+        default:
+            finished = true
+        }
+        return false
     }
 }
 

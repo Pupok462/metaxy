@@ -5,7 +5,7 @@ source, tests, icons or build scripts were read or copied into this tree. The
 existing GPL component remains separate and its notices remain in legacy packages.
 No assertion of formal legal clean-room status or license clearance is made.
 Copyright (c) 2026 Vladimir Novikov. Licensed under GPL-3.0-only; see the
-repository LICENSE. The source license does not certify runtime acceptance.
+standalone LICENSE. The source license does not certify runtime acceptance.
 
 Inputs: docs/own-driver/01–12 requirements/design supplied by owner; installed
 Apple SDK headers AudioServerPlugIn.h, AudioHardwareBase.h, CFPlugInCOM.h (ABI,

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.7 (124) — 2026-12-11
+
+- Preserve separate capture spans when a callback gap interrupts a partial audio packet. Emit the short tail with its measured timestamp instead of merging it into the next span and losing both clocks.
+
+## 0.14.7 (123) — 2026-12-11
+
+- Keep measured capture timestamps and bound sub-millisecond clock rounding at packet tails, so hardware-clock drift does not accumulate into a false recording overlap. Preserve every original PCM sample and real capture gaps.
+- Render the standalone captions through the same native glass host as the joined Orbiz surface, restoring legibility on light backgrounds.
+- Refresh the English and Russian GitHub guides with native interface captures and an animated Orbiz action tour.
+
 ## 0.14.7 (122) — 2026-12-10
 
 - Use the same glass surface and contrast treatment for Orbiz and attached captions, including reduced-transparency rendering.

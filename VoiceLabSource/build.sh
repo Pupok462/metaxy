@@ -3,7 +3,7 @@ set -euo pipefail
 cd "${0:A:h}"
 export LC_ALL=C
 version=0.14.7
-build_number=122
+build_number=124
 resources=(Resources/drop-on.wav Resources/drop-off.wav Resources/Monologue-ru.pcm Resources/Metaxy.icns Resources/Metaxy-Black.icns Resources/Orbit.svg Resources/Orbit-Blue.svg Resources/SwitchSmoke.wav Resources/ProviderSmoke-ru.pcm Resources/ProviderSmoke-en.pcm Resources/Localizations.json Resources/TestAudioProvenance.json)
 localized_resources=(Resources/*.lproj/InfoPlist.strings)
 transcriber=(Transcriber/*.py Transcriber/processors/*/*.json Transcriber/processors/*/*.txt)

@@ -87,16 +87,9 @@ struct OrbLens<S: Shape>: View {
     private var systemGlass: some View {
         let look = OrbGlassLook.current
         return ZStack {
-            if canvasSize != nil {
-                // macOS 26's native glass flashes its white fallback while a
-                // complex effect shape is reallocated on rapid pointer moves.
-                // Preserve one immobile native matte surface, animate only
-                // its alpha mask; the shared silhouette and rim stay intact.
-                Color.clear.glassEffect(look == .clear ? .clear : .regular, in: Rectangle())
-                    .mask { shape.fill(.white) }
-            } else {
-                Color.clear.glassEffect(look == .clear ? .clear : .regular, in: shape)
-            }
+            // Every lens uses the same native material host; only its mask changes.
+            Color.clear.glassEffect(look == .clear ? .clear : .regular, in: Rectangle())
+                .mask { shape.fill(.white) }
             if look == .clear {
                 shape.fill(.black.opacity(OrbGlassLook.dimming + 0.12 * tintAmount))
             }
