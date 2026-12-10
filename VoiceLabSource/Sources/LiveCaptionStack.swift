@@ -301,33 +301,13 @@ struct LiveCaptionStack: View {
                 ForEach(entries) { phrase in
                     let depth = entries.count - 1 - (entries.firstIndex(where: { $0.id == phrase.id }) ?? 0)
                     let outgoing = phrase.id.direction == .outgoing
+                    let speaker = outgoing ? L10n.text("Я") : L10n.text("Собеседник")
+                    let language = outgoing ? outgoingLanguage : incomingLanguage
                     CaptionGlassTile(current: depth == 0, attached: depth == linkedDepth) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            if depth == 0 {
-                                CaptionSpeaker(direction: phrase.id.direction,
-                                               language: outgoing ? outgoingLanguage : incomingLanguage)
-                            }
-                            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                if depth > 0 {
-                                    Image(systemName: outgoing ? "arrow.up.right" : "arrow.down.left")
-                                        .font(.system(size: 9, weight: .bold))
-                                }
-                                Text(verbatim: phrase.text)
-                                    .font(.system(size: depth == 0 ? 15 : 13, weight: depth == 0 ? .semibold : .medium))
-                                    .lineLimit(2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .foregroundStyle(.white.opacity(contrast == .increased || depth == 0 ? 1 : depth == 1 ? 0.91 : 0.80))
-                            if depth == 0, !outgoing, let originalText, !originalText.isEmpty {
-                                Text(verbatim: originalText)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.white.opacity(0.76))
-                                    .lineLimit(1).truncationMode(.head)
-                            }
-                        }
+                        phraseContent(phrase, depth: depth, outgoing: outgoing)
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel((outgoing ? L10n.text("Я") + ", " + outgoingLanguage : L10n.text("Собеседник") + ", " + incomingLanguage) + ". " + phrase.text)
+                    .accessibilityLabel(speaker + ", " + language + ". " + phrase.text)
                     .transition(movement)
                 }
                 if entries.isEmpty, let emptyText {
@@ -345,5 +325,32 @@ struct LiveCaptionStack: View {
             .frame(maxWidth:.infinity,alignment:.leading)
             .frame(height: CaptionStackLayout.stackHeight, alignment: .bottom)
             .animation(reduced ? .easeOut(duration:0.14) : .easeOut(duration:0.24),value:entries.map(\.id))
+    }
+
+    private func phraseContent(_ phrase: CaptionPhrase, depth: Int, outgoing: Bool) -> some View {
+        let opacity: Double = contrast == .increased || depth == 0 ? 1 : depth == 1 ? 0.91 : 0.80
+        return VStack(alignment: .leading, spacing: 3) {
+            if depth == 0 {
+                CaptionSpeaker(direction: phrase.id.direction,
+                               language: outgoing ? outgoingLanguage : incomingLanguage)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                if depth > 0 {
+                    Image(systemName: outgoing ? "arrow.up.right" : "arrow.down.left")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                Text(verbatim: phrase.text)
+                    .font(.system(size: depth == 0 ? 15 : 13, weight: depth == 0 ? .semibold : .medium))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(.white.opacity(opacity))
+            if depth == 0, !outgoing, let originalText, !originalText.isEmpty {
+                Text(verbatim: originalText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.76))
+                    .lineLimit(1).truncationMode(.head)
+            }
+        }
     }
 }
