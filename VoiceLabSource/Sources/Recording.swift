@@ -110,6 +110,7 @@ final class SessionRecording:@unchecked Sendable {
     private var textSequence = 0
     private var closed=false
     private var failed=false
+    private var failureReason: String?
     private let overloadLock=NSLock()
     private var overloadReported=false
     private var metadata:[String:Any]
@@ -140,6 +141,7 @@ final class SessionRecording:@unchecked Sendable {
     private func manifest(complete:Bool)throws {
         var m=metadata;m["created_at"]=created;m["complete"]=complete;m["recording_failed"]=failed;m["sample_rate"]=24000;m["channels"]=1;m["source"]=metadata["source"] ?? "real_live_session";m["version"]=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "development"
         m["schema_version"] = 1; m["session_id"] = sessionID.uuidString
+        if let failureReason { m["recording_error"] = failureReason }
         m["artifacts"] = ["timeline": "timeline.jsonl", "live_text": "live-text.jsonl",
                           "metrics": "metrics.json", "capture_review": "review.json",
                           "transcript": "transcript.json", "workflow": "processors"]
@@ -186,7 +188,20 @@ final class SessionRecording:@unchecked Sendable {
         }
     }
     private func report(_ message:String){
-        guard !failed else{return};failed=true;try? manifest(complete:false);onError?(message)
+        guard !failed else{return}
+        failed=true;failureReason=message
+        try? log(["type":"recording_failed", "t_ms":nowMS(), "error":message])
+        try? manifest(complete:false);onError?(message)
+    }
+    /// A capture error has already reached the session. Persist it without
+    /// notifying onError again, which would re-enter the session pause path.
+    func noteCaptureFailure(_ message: String) {
+        queue.async { [self] in
+            guard !closed, failureReason == nil else { return }
+            failed = true; failureReason = message
+            try? log(["type": "recording_failed", "t_ms": nowMS(), "error": message])
+            try? manifest(complete: false)
+        }
     }
     static func role(_ track: Track) -> String {
         switch track {

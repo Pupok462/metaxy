@@ -583,19 +583,6 @@ struct StickyOrbScene<MenuContent: View, SourcesContent: View>: View, Animatable
         ZStack(alignment: .topLeading) {
             OrbJellyLens(jelly: jelly, silhouette: silhouette, peek: edgePeek > 0.5, lit: lit, tint: settingsTint,
                          gradientFrame: rimBounds, canvasSize: canvasSize)
-            // Caption tone belongs to the animated surface, not the ink's
-            // full-size layout. Otherwise a second card appears through the
-            // growing mask, with square grey corners and clipped first words.
-            if !captionRect.isEmpty {
-                CaptionSurfaceTone()
-                    .frame(width:captionRect.width,height:captionRect.height)
-                    .position(x:hub.x+captionRect.midX,y:hub.y+captionRect.midY)
-                    .mask {
-                        silhouette.path(in: CGRect(origin:.zero,size:canvasSize))
-                            .subtracting(silhouette.rootPath(in:CGRect(origin:.zero,size:canvasSize)))
-                    }
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            }
             // Activity is shown by the hub and controls, never by a perimeter ring.
             StickyPanelInk(content: menuContent, identity: menuIdentity, size: menuSize,
                            viewport: sheet.offsetBy(dx: hub.x, dy: hub.y), radius: corner,

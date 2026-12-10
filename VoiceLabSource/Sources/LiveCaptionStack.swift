@@ -168,16 +168,6 @@ enum CaptionStackLayout {
     }
 }
 
-/// One fill, fitted to the same growing viewport as its only glass rim.
-struct CaptionSurfaceTone: View {
-    @Environment(\.colorSchemeContrast) private var contrast
-    var body: some View {
-        RoundedRectangle(cornerRadius:CaptionStackLayout.cornerRadius)
-            .fill(StudioGlassPalette.ink.opacity(contrast == .increased ? 0.94 : 0.68))
-            .padding(0.8)
-    }
-}
-
 struct CaptionGlassTile<Content: View>: View {
     let current: Bool
     var attached = false
@@ -192,7 +182,6 @@ struct CaptionGlassTile<Content: View>: View {
             .background {
                 if !attached {
                     OrbLens(shape: face)
-                    CaptionSurfaceTone()
                 }
             }
             .contentShape(face)
@@ -253,7 +242,7 @@ struct CaptionHistoryStack: View {
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background {
-                            if !attached { OrbLens(shape: face); CaptionSurfaceTone() }
+                            if !attached { OrbLens(shape: face) }
                         }
                         .id(index)
                     }

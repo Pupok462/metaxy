@@ -45,8 +45,9 @@ final class OriginalRecordingInputs: RecordingInputs {
     }
 
     func start(source: Source, mic: Device, writer: SessionRecording) throws {
-        try replaceIncoming(source: source, writer: writer)
+        guard source.presence() == .present else { throw CallError("Источник для записи больше не запущен.") }
         updateMicrophone(mic, writer: writer)
+        try replaceIncoming(source: source, writer: writer)
     }
 
     /// Retire and drain only the incoming track. The writer, mic capture,
@@ -61,38 +62,49 @@ final class OriginalRecordingInputs: RecordingInputs {
                 writer?.onError?(message)
             }
         }
-        let tap = ProcessTap()
+        let capture = IncomingCapture(source: source)
         let incoming = channel(.incoming, writer: writer)
         incomingChannel = incoming
         let overflow: @Sendable () -> Void = { failed("Прервана запись: переполнена очередь захвата оригинала.") }
-        do {
-            try tap.start(source: source, mute: false, continuation: incoming,
-                          packetBytes: 3840, onOverflow: overflow)
-            incomingCapture = tap
-        } catch {
-            tap.stop()
-            incoming.finish()
-            incomingReaders.wait()
-            // A failed tap finishes its continuation. Use a fresh stream for ScreenCaptureKit.
-            let alternate = channel(.incoming, writer: writer)
-            incomingChannel = alternate
-            let screen = ScreenFallback()
-            incomingCapture = screen
-            incomingTask = Task {
+        incomingCapture = capture
+        let microphoneReady = micTask
+        incomingTask = Task {
+            // Some HAL drivers cannot start a physical input while a private
+            // aggregate is starting. Establish the mic first, without blocking UI.
+            await microphoneReady?.value
+            guard !Task.isCancelled, incomingGeneration == generation else { return }
+            do {
+                // Passive recording needs the same digital-silence recovery as
+                // translation; a successful process tap can still emit only zeros.
+                try await capture.start(mute: false, output: incoming, packetBytes: 3840,
+                                        slots: 64, overflow: overflow)
+                if Task.isCancelled || incomingGeneration != generation { capture.stop() }
+            } catch {
+                capture.stop(); incoming.finish()
+                guard !Task.isCancelled, incomingGeneration == generation else { return }
+                await withCheckedContinuation { continuation in
+                    incomingReaders.notify(queue: .global(qos: .utility)) { continuation.resume() }
+                }
+                guard !Task.isCancelled, incomingGeneration == generation else { return }
+                // A failed tap finishes its continuation. Use a fresh stream for ScreenCaptureKit.
+                let alternate = channel(.incoming, writer: writer)
+                let screen = ScreenFallback()
+                incomingCapture = screen
                 do {
-                    try Task.checkCancellation()
                     try await screen.start(source: source, continuation: alternate,
                                            packetBytes: 3840, onOverflow: overflow, onError: failed)
-                    if Task.isCancelled { screen.stop() }
+                    if Task.isCancelled || incomingGeneration != generation { screen.stop() }
                 } catch {
-                    if !Task.isCancelled { failed("Не удалось записать звук звонка: " + error.localizedDescription) }
+                    if !Task.isCancelled, incomingGeneration == generation {
+                        failed("Не удалось записать звук звонка: " + error.localizedDescription)
+                    }
                 }
             }
         }
     }
 
     func refreshIncoming(for source: Source) {
-        (incomingCapture as? ProcessTap)?.refreshProcesses(for: source)
+        (incomingCapture as? IncomingCapture)?.refreshProcesses()
     }
 
     private func stopIncoming() {

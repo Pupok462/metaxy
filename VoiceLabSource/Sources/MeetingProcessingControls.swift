@@ -277,6 +277,7 @@ struct MeetingRecordingControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VoiceSettingSwitch(title: "Автозапись звонков", icon: "mic", value: Binding(get: { vm.recordingEnabled }, set: vm.setRecordingEnabled))
+            Text(L10n.text(vm.recordingState)).modifier(VoiceSettingNote()).textSelection(.enabled)
             VoiceSettingSwitch(title: "Обрабатывать после записи", icon: "sparkles", value: $settings.automatically)
             SettingsRow(title: "Срок хранения", icon: "clock.arrow.circlepath", value: settings.retention.title) {
                 open(.recordingRetention)

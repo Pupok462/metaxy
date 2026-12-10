@@ -1712,7 +1712,10 @@ final class Interpreter:ObservableObject {
         incoming?.recording = nil; outgoing?.recording = nil
         stopOriginalRecordingTracks()
         isRecording = false; recordConsent = false; sourceConsents.endRecording()
-        if let error { recordingCaptureError = error }
+        if let error {
+            recordingCaptureError = error
+            writer.noteCaptureFailure(error)
+        }
         writer.event("recording_paused", direction: .incoming, flow: "session", fields: ["capture_failed": error != nil])
         recordingState = error ?? "Запись выключена в настройках"
     }
@@ -2290,8 +2293,9 @@ final class Interpreter:ObservableObject {
                     try flow.applyIncomingPresentation(mode,speaker:speaker,volume:Float(volume),setMute:capture.setOriginalMuted)
                     rebuild = false
                 } catch {
-                    notice = error.localizedDescription
-                    return
+                    // Unsupported in-place HAL changes use the normal async
+                    // capture rebuild instead of starting a tap on the UI thread.
+                    rebuild = true
                 }
             }
             if !rebuild { inDeviceID = mode.playsAudio ? speaker?.id : nil }
@@ -2822,11 +2826,11 @@ final class Interpreter:ObservableObject {
                     if cloud {
                         let capture = IncomingCapture(source: source)
                         flow.capture = capture
-                        try capture.start(mute: mute, output: packets.continuation, packetBytes: frameBytes, slots: slots, overflow: onOverflow)
+                        try await capture.start(mute: mute, output: packets.continuation, packetBytes: frameBytes, slots: slots, overflow: onOverflow)
                     } else {
                         let tap = ProcessTap()
                         flow.capture = tap
-                        try tap.start(source: source, mute: mute, continuation: packets.continuation, packetBytes: frameBytes, onOverflow: onOverflow)
+                        try await tap.start(source: source, mute: mute, continuation: packets.continuation, packetBytes: frameBytes, onOverflow: onOverflow)
                     }
                     flow.mutedOriginal = mode == .translationOnly
                 }

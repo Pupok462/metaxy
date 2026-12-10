@@ -33,6 +33,17 @@ enum MeetingDetectionTests {
         test(MeetingInterface.evidence(role: "AXButton", labels: ["Disconnect"]) == .unknown &&
              MeetingInterface.evidence(role: "AXStaticText", labels: ["Leave call"]) == .unknown,
              "ordinary website controls and prose never authorize automatic capture")
+        var zoomHome = MeetingInterface.Scan()
+        zoomHome.note(role: "AXButton", labels: ["Начать новую конференцию"], bundle: b.bundle)
+        test(zoomHome.result(complete: true) == .unknown, "one Home control does not prove a Zoom call ended")
+        zoomHome.note(role: "AXButton", labels: ["Подключиться к конференции"], bundle: b.bundle)
+        test(zoomHome.result(complete: true) == .inactive && zoomHome.result(complete: false) == .unknown,
+             "complete Zoom Home scan ends a call despite retained audio input; partial scan remains unknown")
+        zoomHome.note(role: "AXButton", labels: ["Завершить"], bundle: b.bundle)
+        test(zoomHome.result(complete: true) == .active && zoomHome.result(complete: false) == .active,
+             "Russian Zoom end control protects a muted call even while Home is also open")
+        test(MeetingInterface.evidence(role: "AXButton", labels: ["Завершить"]) == .unknown,
+             "generic end button outside Zoom is not call evidence")
 
         test(CallInputRoute.classify([[4], [4]], expected: 4) == .virtualOnly, "selected input across helpers")
         test(CallInputRoute.classify([[4], [5]], expected: 4) == .mixed, "parallel physical input is visible")

@@ -617,6 +617,7 @@ struct ContentView:View {
                 AppLocalizationTests.run()
                 OrbLanguageTests.run()
                 SelfTests.run()
+                await CaptureDeviceStartupTests.run()
                 await CallReadinessTests.run()
                 FlowPresentationTests.run()
                 BlackHoleRouteProbe.verifyDetector()

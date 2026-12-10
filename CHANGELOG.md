@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.14.7 (122) — 2026-12-10
+
+- Use the same glass surface and contrast treatment for Orbiz and attached captions, including reduced-transparency rendering.
+- Preserve the first capture failure in the recording manifest and timeline when a physical microphone disconnects.
+
+## 0.14.7 (121) — 2026-12-10
+
+- Start process-tap audio devices off the UI thread with bounded startup, cancellation and deferred cleanup. Establish the recording microphone before starting its process tap.
+- Recover silent passive call recordings through the same alternate capture used for translation.
+- Show an active voice-transmission failure in the readiness checklist even when the virtual microphone is installed.
+- Trim duplicate original audio at process-tap/ScreenCaptureKit handoff while preserving capture timestamps; persist recording failure reasons.
+- Recognize Zoom's Russian end control and complete Home screen so a finished call stops even when Zoom retains its audio engine.
+
 ## 0.14.7 (120) — 2026-12-10
 
 - File processing now shows and remembers the source language independently of call languages. The selected language is passed to ASR, including transcript-only jobs.

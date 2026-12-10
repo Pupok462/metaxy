@@ -6,34 +6,14 @@ struct OrbWheelFace<S: Shape>: View {
     let shape: S
     let selected: Bool
 
-    @WidgetReduceTransparency private var reduced: Bool
-
     var body: some View {
-        Group {
-            if #available(macOS 26.0,*), !reduced {
-                // The scene glass is the face of wheel and panels alike. Only
-                // a hairline and the selection are drawn on top of it.
-                shape.fill(.white.opacity(selected ? 0.18 : 0.001))
-                    .overlay { shape.stroke(.white.opacity(selected ? 0.28 : 0.10), lineWidth: 0.6) }
-            } else {
-                painted
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private var painted: some View {
-        shape.fill(LinearGradient(colors: [
-            Color(white: selected ? 0.45 : 0.32).opacity(0.82),
-            Color(white: selected ? 0.25 : 0.14).opacity(0.78),
-            Color(white: selected ? 0.33 : 0.21).opacity(0.78)
-        ], startPoint: .topLeading, endPoint: .bottomTrailing))
-        .overlay {
-            shape.stroke(LinearGradient(colors: [
-                .white.opacity(0.55), .white.opacity(0.10), .white.opacity(0.24)
-            ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8)
-        }
+        // OrbLens owns the backdrop and outer rim in every material mode,
+        // including Reduce Transparency. Keep only dividers and selection
+        // here so the wheel cannot replace that shared face with another grey.
+        shape.fill(.white.opacity(selected ? 0.18 : 0.001))
+            .overlay { shape.stroke(.white.opacity(selected ? 0.28 : 0.10), lineWidth: 0.6) }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

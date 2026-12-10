@@ -69,7 +69,12 @@ enum CallReadiness {
         return true
     }
 
+    var callTransmissionFailed: Bool {
+        active && duplex && (outboundHandoffBlocked || outPhase == .failed)
+    }
+
     var callTransmissionDetail: String {
+        if callTransmissionFailed { return outboundHandoffBlockMessage ?? outStatus }
         if virtuals.contains(where: { $0.uid == virtualUID }) { return "Передача голоса готова" }
         return canRestoreCallTransmission ? "Восстановить передачу голоса" : "Переустанови Metaxy, чтобы восстановить передачу голоса."
     }
@@ -90,7 +95,7 @@ enum CallReadiness {
             .init(id: .application, title: "Приложение звонка", detail: source?.name ?? sourceTitle.map { "Открой " + $0 } ?? "Выбери приложение", ready: source != nil),
             .init(id: .output, title: "Звук", detail: speaker?.name ?? "Выбери наушники или динамики", ready: speaker != nil, required: listeningMode.playsAudio),
             .init(id: .microphone, title: "Микрофон", detail: micDetail, ready: mic != nil && permission == .authorized, required: needsMic, canResolveDuringStart: mic != nil && permission == .notDetermined),
-            .init(id: .virtualMicrophone, title: "Голос в звонке", detail: callTransmissionDetail, ready: virtual != nil, required: duplex),
+            .init(id: .virtualMicrophone, title: "Голос в звонке", detail: callTransmissionDetail, ready: virtual != nil && !callTransmissionFailed, required: duplex),
             .init(id: .credentials, title: "Подключение моделей", detail: credentialReadinessDetail, ready: credentialsReady, required: !selectedEngines.isEmpty),
             .init(id: .otherVersion, title: "Другие версии Metaxy", detail: anotherVersionRunning ? "Закрой предыдущую версию" : "Других версий не обнаружено", ready: !anotherVersionRunning),
             .init(id: .consent, title: "Согласие участников", detail: callConsentGranted ? "Подтверждено" : "Подтверди перед стартом", ready: callConsentGranted)

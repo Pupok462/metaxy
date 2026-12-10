@@ -67,6 +67,13 @@ struct OrbLens<S: Shape>: View {
         return UnitPoint(x: f.maxX / size.width, y: f.maxY / size.height)
     }
     @WidgetReduceTransparency private var reduced: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    // Apply the reading scrim to the whole lens, including the wheel and
+    // connecting neck. Captions must not paint a separate card over it.
+    private var contrastTone: some View {
+        shape.fill(StudioGlassPalette.ink.opacity(contrast == .increased ? 0.94 : 0))
+    }
 
     var body: some View {
         if #available(macOS 26.0,*), !reduced, OrbGlassLook.current != .painted {
@@ -93,6 +100,7 @@ struct OrbLens<S: Shape>: View {
             if look == .clear {
                 shape.fill(.black.opacity(OrbGlassLook.dimming + 0.12 * tintAmount))
             }
+            contrastTone
             if lit { shape.fill(.white.opacity(0.07)) }
             // One rim for the whole joined contour: wheel, neck and panels
             // share it, so the join reads as a single drop on dark backdrops.
@@ -131,6 +139,7 @@ struct OrbLens<S: Shape>: View {
                 ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
                     .opacity(tintAmount)
             }
+            contrastTone
             shape.fill(LinearGradient(stops:[
                 .init(color:.white.opacity(lit ? 0.30 : 0.17),location:0),
                 .init(color:.clear,location:0.44),

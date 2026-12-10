@@ -147,6 +147,20 @@ private actor HQFinalizationGate {
             overlap.event("pcm", direction: .incoming, flow: "test", track: .incomingOriginal, pcm: pcm, pcmStartUptime: overlap.started + 1)
             overlap.event("pcm", direction: .incoming, flow: "test", track: .incomingOriginal, pcm: pcm, pcmStartUptime: overlap.started + 1.5)
             check(!overlap.finish(), "overlapping capture clocks are not silently rewritten")
+            let failedManifest = try TranscriptHQDocument.json(overlap.directory.appendingPathComponent("manifest.json")).0
+            let failedTimeline = try String(contentsOf: overlap.directory.appendingPathComponent("timeline.jsonl"), encoding: .utf8)
+            check((failedManifest["recording_error"] as? String)?.contains("incoming-original") == true && failedTimeline.contains("recording_failed"),
+                  "recording failure retains its reason in manifest and timeline")
+            let disconnected = try SessionRecording(directory: root, metadata: ["source": "real_live_session"])
+            let disconnectReason = "Запись прервана: физический микрофон отключён."
+            disconnected.onError = { _ in SelfTests.assert(false, "capture failure must not re-enter the pause callback") }
+            disconnected.noteCaptureFailure(disconnectReason)
+            disconnected.noteCaptureFailure("later failure must not replace the original cause")
+            check(!disconnected.finish(captureFailed: true), "capture disconnect finalizes as partial")
+            let disconnectManifest = try TranscriptHQDocument.json(disconnected.directory.appendingPathComponent("manifest.json")).0
+            let disconnectTimeline = try String(contentsOf: disconnected.directory.appendingPathComponent("timeline.jsonl"), encoding: .utf8)
+            check(disconnectManifest["recording_error"] as? String == disconnectReason && disconnectTimeline.components(separatedBy: "recording_failed").count == 2,
+                  "capture disconnect persists the first cause exactly once without callback recursion")
             var progress: [String: Any] = ["event": "voicelab_progress", "session_id": id.uuidString, "stage": "processor:clean", "status": "running", "progress": 0.8]
             check(TranscriptHQProgress.parse(try JSONSerialization.data(withJSONObject: progress), sessionID: id)?.fraction == 0.8, "full-chain progress parses")
             progress["progress"] = 1.0
