@@ -142,6 +142,13 @@ final class PassivePanel: NSPanel {
     }
     override var canBecomeKey: Bool { acceptsTextEntry }
     override var canBecomeMain: Bool { false }
+
+    // Glass must keep the appearance of the editable settings surface while
+    // Orbiz/captions remain non-key overlays. SwiftUI's appearsActive and
+    // materialActiveAppearance do not reach Liquid Glass's window backdrop.
+    // AppKit currently exposes this appearance query only as an ObjC selector;
+    // isolate that compatibility hook here, without changing real key status.
+    @objc(_hasActiveAppearance) var orbGlassHasActiveAppearance: Bool { true }
 }
 
 private final class FirstClickHost<Content: View>: NSHostingView<Content> {
@@ -580,7 +587,6 @@ struct StudioRemote: View {
                               menuSize: target.isNull ? menuSize : target.size,
                               sourceSize: nested ? placement.captionSources.size : sourceSize,
                               menuIdentity: menuIdentity, sourcesIdentity: sourcesIdentity,
-                              lit: surface.hovered == .voice,
                               menuContent: Group {
                                   if showingHint {
                                       OrbWheelHintLabel(text: hintText)
@@ -669,7 +675,7 @@ struct StudioRemote: View {
         let distance = max(1,hypot(symbol.x-hub.x,symbol.y-hub.y))
         let direction = CGVector(dx:(symbol.x-hub.x)/distance,dy:(hub.y-symbol.y)/distance)
         return Button { openControl(id) } label: {
-            OrbSectorHighlight(hover: surface.hoverSelection, control: id, pinned: surface.pinned ?? drawerControl) { selected in
+            OrbSectorHighlight(hover: surface.hoverSelection, control: id) { selected in
                 OrbSectorInk(path: path, face: face, selected: selected, guided: surface.firstLaunchTarget?.control == id).equatable()
             }
         }.buttonStyle(OrbLensPress(direction:direction)).disabled(!surface.allowsFirstLaunch(.control(id))).accessibilityLabel(L10n.text(item.title))
@@ -715,7 +721,7 @@ struct StudioRemote: View {
             if !surface.editingOrder {
                 ForEach(surface.controlOrder, id: \.self) { id in
                     if let point = placement.symbols[id] {
-                        OrbSectorHighlight(hover: surface.hoverSelection, control: id, pinned: surface.pinned ?? drawerControl) { selected in
+                        OrbSectorHighlight(hover: surface.hoverSelection, control: id) { selected in
                             OrbWheelGlyph(control: id, fallback: presentation(id).icon,
                                 size: RadialMenuLayout.glyphFontSize(id, at: point, in: placement.captionScreen),
                                 active: controlActive(id), hovered: open && surface.hoverSelection.pointer == id && !surface.dragging && !reduced)
@@ -2254,7 +2260,7 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
                 : selection == .models ? geometry.modelPreview : selection.flatMap { geometry.otherPreviews[$0] } ?? geometry.actions
             return activeFrame.insetBy(dx: -StickyOrbGeometry.gap - 2, dy: -StickyOrbGeometry.gap - 2).contains(mouse)
         } == true
-        surface.trackPointer(inMenu:inMenu,sector:ringOpeningPointer == nil ? sector : nil,now:ProcessInfo.processInfo.systemUptime)
+        surface.trackPointer(inMenu:inMenu,sector:ringOpeningPointer == nil ? ringSector : nil,now:ProcessInfo.processInfo.systemUptime)
         let soft = placement.map { $0.visibleHub(radial: surface.wheelOpen) }
         surface.jelly.hover(pointer: gripHovered && !surface.wheelOpen && !surface.dragging
                                 ? soft.map { CGPoint(x: mouse.x - $0.x, y: mouse.y - $0.y) } : nil,

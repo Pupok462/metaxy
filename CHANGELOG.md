@@ -4,6 +4,11 @@
 
 - Run the public install command through Bash explicitly, so it also works from zsh and fish. Application build 125 is unchanged.
 
+## 0.14.7 (126) — 2026-12-11
+
+- Keep passive Orbiz and caption windows on the same glass appearance as settings when keyboard focus changes. Highlight only the sector under the pointer, without lighting the whole surface or retaining a selection for an open page.
+- Refresh the English interface captures on pure white and dark backgrounds, and the five-action guided tour with native animations and an editorial pointer. Keep both README languages in sync.
+
 ## 0.14.7 (125) — 2026-12-11
 
 - Open saved call reviews directly from recording settings, so past reviews remain reachable after the completion notification closes.

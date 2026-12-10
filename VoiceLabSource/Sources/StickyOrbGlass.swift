@@ -459,7 +459,6 @@ struct StickyOrbScene<MenuContent: View, SourcesContent: View>: View, Animatable
     let sourceSize: CGSize
     let menuIdentity: AnyHashable?
     let sourcesIdentity: AnyHashable?
-    let lit: Bool
     let menuContent: MenuContent
     let sourcesContent: SourcesContent
     var menuContentRevision: AnyHashable? = nil
@@ -581,7 +580,7 @@ struct StickyOrbScene<MenuContent: View, SourcesContent: View>: View, Animatable
         // not the host envelope. Only the backing surface has fixed size.
         let rimBounds = bounds.offsetBy(dx: hub.x, dy: hub.y)
         ZStack(alignment: .topLeading) {
-            OrbJellyLens(jelly: jelly, silhouette: silhouette, peek: edgePeek > 0.5, lit: lit, tint: settingsTint,
+            OrbJellyLens(jelly: jelly, silhouette: silhouette, peek: edgePeek > 0.5, tint: settingsTint,
                          gradientFrame: rimBounds, canvasSize: canvasSize)
             // Activity is shown by the hub and controls, never by a perimeter ring.
             StickyPanelInk(content: menuContent, identity: menuIdentity, size: menuSize,

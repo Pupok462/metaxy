@@ -36,6 +36,7 @@ OPTIONAL = ('LICENSE.md', 'docs/assets/metaxy-interface.png', 'docs/assets/socia
             'docs/assets/metaxy-conversations-en.png',
             'docs/assets/metaxy-orbiz-en.gif',
             'docs/assets/metaxy-captions-en.png',
+            'docs/assets/metaxy-captions-dark-en.png',
             'docs/assets/metaxy-files-en.png',
             'docs/assets/metaxy-api-en.png',
             'docs/assets/metaxy-conversations-ru.png',
