@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -9,6 +10,63 @@ from unittest.mock import patch
 import package_installer
 import public_source
 import build_status
+
+class LocalResearchBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        (self.root / '.gitignore').write_bytes((public_source.ROOT / '.gitignore').read_bytes())
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        required = patch.object(public_source, 'REQUIRED', ('.gitignore',))
+        driver = patch.object(public_source, 'DRIVER_FILES', ())
+        audio = patch.object(public_source, 'check_audio', return_value=[])
+        for item in (required, driver, audio):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def write(self, name):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('synthetic test input\n')
+        return path
+
+    def test_local_research_is_ignored_and_excluded_without_git(self):
+        local = []
+        for directory in sorted(public_source.LOCAL_ONLY_DIRS):
+            for name in (f'{directory}/trial.py',
+                         f'VoiceLabSource/Transcriber/processors/{directory}/prompt.txt'):
+                local.append(self.write(name))
+                ignored = subprocess.run(
+                    ['git', '-C', str(self.root), 'check-ignore', '--no-index', '-q', name])
+                self.assertEqual(ignored.returncode, 0, name)
+        # files() must protect exports independently of Git ignore processing.
+        git_directory = self.root / '.git'
+        git_directory.rename(self.root / '.git-disabled')
+        approved = public_source.check(self.root)
+        self.assertFalse(set(local).intersection(approved))
+
+    def test_application_and_maintained_tests_stay_publishable(self):
+        names = ('VoiceLabSource/Sources/App.swift',
+                 'VoiceLabSource/Sources/CallReadinessTests.swift',
+                 'VoiceLabSource/Transcriber/tests/test_application.py',
+                 'MetaxyNativeDriver/qa/test_application.py',
+                 'scripts/application_tests.py')
+        expected = {self.write(name) for name in names}
+        approved = set(public_source.check(self.root))
+        self.assertTrue(expected.issubset(approved))
+        for name in names:
+            ignored = subprocess.run(
+                ['git', '-C', str(self.root), 'check-ignore', '--no-index', '-q', name])
+            self.assertEqual(ignored.returncode, 1, name)
+
+    def test_force_added_research_is_rejected(self):
+        name = 'VoiceLabSource/Transcriber/processors/local-research/prompt.txt'
+        path = self.write(name)
+        subprocess.run(['git', '-C', str(self.root), 'add', '-f', name], check=True)
+        with self.assertRaisesRegex(ValueError, 'tracked outside publication allowlist'):
+            public_source.check(self.root)
+        self.assertTrue(path.is_file())
 
 class AudioProvenanceTests(unittest.TestCase):
     def setUp(self):

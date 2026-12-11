@@ -55,6 +55,10 @@ PATTERNS = ('VoiceLabSource/Sources/*.swift', 'VoiceLabSource/Resources/*.lproj/
 DRIVER_FILES = ('MetaxyConfig.h', 'GenerateIcon.swift', 'SmokeTest.c', 'build.py',
                 'LICENSE', 'README.md', 'UPSTREAM.md', 'upstream/BlackHole.c', 'upstream/VERSION')
 TEXT = {'.swift', '.c', '.cpp', '.mm', '.h', '.hpp', '.plist', '.strings', '.py', '.sh', '.command', '.md', '.yml', '.svg', '.json', '.txt', ''}
+LOCAL_ONLY_DIRS = frozenset({
+    'local-research', 'research', 'experiments', 'local-tests',
+    '.runs', '.local-qa', 'output', 'local-archive',
+})
 SECRET_PATTERNS = {
     'provider token': re.compile(r'\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}'),
     'GitHub token': re.compile(r'\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})'),
@@ -74,7 +78,10 @@ def files(root: Path) -> list[Path]:
     result.update(root / item for item in OPTIONAL if (root/item).is_file())
     for pattern in PATTERNS:
         result.update(root.glob(pattern))
-    return sorted(result)
+    # Export also runs without .git (e.g. from a source archive). Never let a
+    # broad source glob promote local experiments into a release sidecar.
+    return sorted(path for path in result
+                  if not LOCAL_ONLY_DIRS.intersection(path.relative_to(root).parts[:-1]))
 
 
 def check(root: Path) -> list[Path]:
