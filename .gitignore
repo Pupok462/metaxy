@@ -136,3 +136,14 @@
 !/docs/assets/metaxy-captions-en.png
 !/docs/assets/metaxy-files-en.png
 !/docs/assets/metaxy-api-en.png
+
+# Local research and one-off experiments, including inside allowed source trees.
+# Maintained application regression tests stay tracked.
+**/local-research/
+**/research/
+**/experiments/
+**/local-tests/
+**/.runs/
+**/.local-qa/
+**/output/
+**/local-archive/
