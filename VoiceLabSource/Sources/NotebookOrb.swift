@@ -34,13 +34,20 @@ struct NotebookOrbit: View {
                 .opacity(visual.markOpacity)
             }
             if activity?.recording ?? recording {
-                Circle().fill(.white)
-                    .overlay(Circle().strokeBorder(.black.opacity(0.70), lineWidth: 0.9))
-                    .frame(width: markWidth > 20 ? 7 : 4.5, height: markWidth > 20 ? 7 : 4.5)
-                    .offset(x: markWidth * 0.39, y: -markWidth * 0.45)
+                OrbRecordingDot(width: markWidth)
             }
         }
         .accessibilityHidden(true).allowsHitTesting(false)
+    }
+}
+
+struct OrbRecordingDot: View {
+    let width: CGFloat
+    var body: some View {
+        Circle().fill(.white)
+            .overlay(Circle().strokeBorder(.black.opacity(0.70), lineWidth: 0.9))
+            .frame(width: width > 20 ? 7 : 4.5, height: width > 20 ? 7 : 4.5)
+            .offset(x: width * 0.39, y: -width * 0.45)
     }
 }
 

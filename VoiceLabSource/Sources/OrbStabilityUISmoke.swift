@@ -37,6 +37,125 @@ import AppKit
         }
         return light / max(1, count)
     }
+
+    /// Compare the real compositor across keyboard focus and an attached page.
+    /// A snapshot renderer cannot reproduce the inactive-window glass variant.
+    static func glassAppearance(directory: URL) async -> Int32 {
+        var report = Report()
+        func check(_ passed: Bool, _ label: String) {
+            if passed { report.checks.append(label) } else { report.failures.append(label) }
+        }
+        let originalPointer = NSEvent.mouseLocation
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        var controls: HiddenOrbUISmoke.Controls?
+        var backdrop: NSWindow?
+        var keyboard: NSWindow?
+        defer {
+            controls?.cleanup(); keyboard?.close(); backdrop?.close()
+            let top = NSScreen.screens.first?.frame.maxY ?? 0
+            CGWarpMouseCursorPosition(CGPoint(x: originalPointer.x, y: top - originalPointer.y))
+            frontmost?.activate(options: [])
+        }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            guard NativeUISmoke.hasWindowServer, let screen = NSScreen.main else { throw CallError(NativeUISmoke.unavailable) }
+            NSApp.setActivationPolicy(.accessory)
+            let bounds = screen.visibleFrame
+            let suite = "local.voicelab.glass-qa." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set(NSStringFromPoint(CGPoint(x: bounds.minX + 360, y: bounds.maxY - 260)), forKey: "studio.panel.topRight")
+            let vm = Interpreter(notebookReview: NotebookReview(archive: directory.appendingPathComponent("empty.json")), defaults: defaults)
+            vm.active = true
+            let application = StudioApplication(vm: vm, defaults: defaults, presentationFixture: true)
+            let fixture = application.hiddenOrbFixture(); controls = fixture
+            let background = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+            background.isReleasedWhenClosed = false; background.ignoresMouseEvents = true
+            background.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+            background.backgroundColor = NSColor(white: 0.09, alpha: 1)
+            background.orderFrontRegardless(); backdrop = background
+            let input = NSWindow(contentRect: CGRect(x: bounds.minX + 20, y: bounds.minY + 20, width: 180, height: 60),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
+            input.isReleasedWhenClosed = false; keyboard = input
+            NSApp.activate(ignoringOtherApps: true); input.makeKeyAndOrderFront(nil)
+            let top = NSScreen.screens.first!.frame.maxY
+            func pointer(_ point: CGPoint) {
+                CGWarpMouseCursorPosition(CGPoint(x: point.x, y: top - point.y))
+            }
+            let away = CGPoint(x: bounds.minX + 4, y: bounds.maxY - 4)
+            pointer(away); fixture.show(); fixture.surface.captions = false
+            await pause(600)
+            guard let window = fixture.remote() else { throw CallError("Orb window missing") }
+            check(!window.canBecomeKey && !window.isKeyWindow && NSApp.keyWindow === input,
+                  "compact Orbiz leaves keyboard focus in the other window")
+            if let p = fixture.surface.placement {
+                _ = try await capture(StickyOrbGeometry.orbFrame(at: p.hub).insetBy(dx: -12, dy: -12),
+                                      to: directory.appendingPathComponent("compact.png"))
+            }
+            fixture.surface.expanded = true; fixture.layout(); await pause(600)
+            func shot(_ name: String) async throws -> Double {
+                guard let p = fixture.surface.placement else { throw CallError("Wheel layout missing") }
+                let hub = p.visibleHub(radial: true)
+                // Inside the settings sector, away from the gear, dividers and rim.
+                let sample = CGRect(x: hub.x - 58, y: hub.y + 2, width: 5, height: 5)
+                let value = try await capture(sample, to: directory.appendingPathComponent(name + "-sample.png"))
+                report.backdropLuminance[name] = value
+                _ = try await capture(p.bounds.insetBy(dx: -12, dy: -12).intersection(bounds),
+                                      to: directory.appendingPathComponent(name + ".png"))
+                return value
+            }
+            let resting = try await shot("wheel")
+            fixture.settings(.records, nil); await pause(700)
+            check(window.isKeyWindow && NSApp.keyWindow === window, "settings can receive real keyboard focus")
+            let settings = try await shot("settings-key")
+            check(abs(resting - settings) < 0.015, "wheel and open settings use the same glass tone")
+            input.makeKeyAndOrderFront(nil); await pause(600)
+            let inactive = try await shot("settings-inactive")
+            check(!window.isKeyWindow && NSApp.keyWindow === input && abs(settings - inactive) < 0.008,
+                  "losing real keyboard focus keeps the glass unchanged")
+            guard let gear = fixture.surface.placement?.symbols[.settings] else { throw CallError("Gear missing") }
+            pointer(gear); await pause(450)
+            let hovered = try await shot("settings-hover")
+            check(fixture.surface.hoverSelection.pointer == .settings && hovered > inactive + 0.025,
+                  "the gear responds to the physical pointer beside an open page")
+            pointer(away); await pause(450)
+            let released = try await shot("settings-released")
+            check(fixture.surface.hoverSelection.pointer == nil && abs(released - inactive) < 0.008,
+                  "the open page does not retain the gear highlight after pointer exit")
+            fixture.surface.setCaptions(true); fixture.layout(); await pause(900)
+            let captions = try await shot("settings-captions")
+            check(abs(captions - inactive) < 0.015, "attached captions preserve the wheel glass tone")
+            fixture.surface.drawer = nil; fixture.layout(); await pause(700)
+            _ = try await shot("wheel-captions")
+            check(!window.canBecomeKey && !window.isKeyWindow, "wheel and captions remain passive after closing settings")
+            fixture.setHidden(true); await pause(800)
+            guard let caption = fixture.panels.panel(.captions), caption.isVisible,
+                  let tile = fixture.panels.hitZones(.captions).max(by: { $0.width < $1.width }) else {
+                throw CallError("Independent captions missing")
+            }
+            func captionShot(_ name: String) async throws -> Double {
+                let sample = CGRect(x: caption.frame.minX + tile.minX + 6,
+                                    y: caption.frame.maxY - tile.midY, width: 4, height: 4)
+                let value = try await capture(sample, to: directory.appendingPathComponent(name + "-sample.png"))
+                report.backdropLuminance[name] = value
+                _ = try await capture(caption.frame.insetBy(dx: -12, dy: -12).intersection(bounds),
+                                      to: directory.appendingPathComponent(name + ".png"))
+                return value
+            }
+            let standalone = try await captionShot("independent-captions")
+            fixture.settings(.records, nil); await pause(800)
+            let besideSettings = try await captionShot("independent-captions-settings")
+            check(!caption.canBecomeKey && !caption.isKeyWindow && fixture.panels.panel(.controls)?.isKeyWindow == true,
+                  "independent captions stay passive beside editable settings")
+            check(abs(standalone - besideSettings) < 0.008, "independent captions keep the same glass when settings gain focus")
+            report.status = report.failures.isEmpty ? "passed" : "failed"
+        } catch { report.status = "failed"; report.failures.append(error.localizedDescription) }
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? encoder.encode(report).write(to: directory.appendingPathComponent("orb-glass-smoke.json"), options: .atomic)
+        print("Orb glass smoke: \(report.status); \(report.checks.count) checks, \(report.failures.count) failures")
+        return report.status == "passed" ? 0 : 1
+    }
+
     static func run(directory: URL) async -> Int32 {
         var report = Report()
         func check(_ passed: Bool, _ label: String) {

@@ -114,6 +114,18 @@ final class OrbJelly: NSObject, ObservableObject {
     @Published private(set) var pose = OrbJellyPose()
     /// `true` on the last frame of a motion.
     var onFrame: ((Bool) -> Void)?
+    @Published private(set) var fileMotion = OrbFileMotion()
+
+    func fileTarget(_ target: OrbFileTarget?) {
+        guard target != fileMotion.target else { return }
+        fileMotion.target = target
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            _ = fileMotion.step(0, reduced: true)
+        } else if driven {
+            wake()
+        }
+    }
+
     private var body = OrbJellyBody()
     private var link: CADisplayLink?
     private var last: CFTimeInterval?
@@ -194,11 +206,15 @@ final class OrbJelly: NSObject, ObservableObject {
     @objc private func tick(_ link: CADisplayLink) {
         let elapsed = last.map { link.timestamp - $0 } ?? link.duration
         last = link.timestamp
+        var fileMoving = false
+        if fileMotion.ready > 0 || fileMotion.target != nil {
+            fileMoving = fileMotion.step(CGFloat(elapsed), reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             body.touch = .zero; body.rest(); finish(); return
         }
         body.step(CGFloat(elapsed))
-        guard !body.settled else { body.rest(); finish(); return }
+        guard fileMoving || !body.settled else { body.rest(); finish(); return }
         pose = body.pose
         onFrame?(false)
     }
@@ -241,12 +257,26 @@ struct OrbJellyLens: View {
 
     var body: some View {
         let pose = jelly.pose(peek: peek)
-        let shape = silhouette.softened(pose)
+        let motion = jelly.fileMotion
+        let shape = silhouette.softened(pose, file: motion)
+        let glass = shape.path(in: CGRect(origin: .zero, size: canvasSize))
+        let hub = CGPoint(x: shape.orb.midX + shape.drawingOffset.x, y: shape.orb.midY + shape.drawingOffset.y)
+        let tip = motion.tip(at: hub, radius: shape.orb.width / 2, docked: shape.edgePose != nil)
         // One path and one lens identity through docking and tear-off: native
         // glass recreated at the moment of release flashes.
-        OrbLens(shape: shape.path(in: CGRect(origin: .zero, size: canvasSize)),
+        OrbLens(shape: glass,
                 tintAmount: tint, gradientFrame: gradientFrame, canvasSize: canvasSize)
             .frame(width: canvasSize.width, height: canvasSize.height)
+            .overlay {
+                if motion.amount > 0 {
+                    let blue = MetaxyIdentity.activeInk
+                    let light = RadialGradient(colors: [blue, blue.opacity(0.76), .clear],
+                        center: UnitPoint(x: tip.x / max(1, canvasSize.width), y: tip.y / max(1, canvasSize.height)),
+                        startRadius: 0, endRadius: 32)
+                    glass.fill(light).opacity(0.38 * motion.amount)
+                    glass.stroke(light, lineWidth: 1.2).opacity(motion.amount)
+                }
+            }
             .allowsHitTesting(false)
     }
 }
@@ -261,13 +291,22 @@ struct OrbJellyMark<Mark: View>: View {
     let peek: Bool
     let screen: CGRect
     let size: CGFloat
+    let recording: Bool
     @ViewBuilder let mark: (CGFloat) -> Mark
 
     var body: some View {
         let soft = jelly.pose(peek: peek)
         let brand = OrbHubInkLayout.make(hub: worldHub, pose: pose, radial: radial, peek: peek, screen: screen,
                                          jelly: radial ? nil : soft)
-        mark(brand.width)
+        ZStack {
+            mark(brand.width).opacity(1 - jelly.fileMotion.ready)
+            if jelly.fileMotion.ready > 0 {
+                OrbFileGlyph(motion: jelly.fileMotion, width: brand.width)
+                if recording {
+                    OrbRecordingDot(width: brand.width).opacity(jelly.fileMotion.ready)
+                }
+            }
+        }
             .frame(width: size, height: size)
             .position(x: hub.x + brand.center.x - worldHub.x, y: hub.y + worldHub.y - brand.center.y)
     }

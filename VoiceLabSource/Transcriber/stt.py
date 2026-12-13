@@ -22,6 +22,7 @@ import uuid
 import wave
 
 import alignment
+import captioning
 
 
 class STTError(ValueError):
@@ -126,9 +127,23 @@ def normalize(response, duration, engine, locale, *, model_padding=False):
             if isinstance(speaker, (str, int)) and not isinstance(speaker, bool) and 0 < len(str(speaker).strip()) <= 120 \
                     and not any(ord(c) < 32 for c in str(speaker)):
                 item['speaker'] = str(speaker).strip()
-            words = alignment.words_of(row)
-            if words and all(start - .05 <= w['start'] and w['end'] <= end + .05 for w in words):
+            # OpenAI puts words beside segments; whisper.cpp puts tokenizer
+            # pieces inside them (including zero-duration punctuation).
+            evidence = row.get('words')
+            if evidence is None and isinstance(response.get('words'), list):
+                evidence = [w for w in response['words'] if isinstance(w, dict)
+                            and alignment._number(w.get('start')) and alignment._number(w.get('end'))
+                            and start <= w['start'] <= w['end'] <= min(end, duration)]
+            word_row = dict(row, words=evidence)
+            words = alignment.words_of(word_row)
+            if words and all(start <= w['start'] < w['end'] <= min(end, duration) for w in words):
                 item['words'] = [{k: v for k, v in w.items() if v is not None} for w in words]
+            elif isinstance(evidence, list):
+                mapped = captioning.match_words(item['text'], [
+                    {'text': w.get('word', w.get('text')), 'start_ms': w.get('start'), 'end_ms': w.get('end')}
+                    if isinstance(w, dict) else {} for w in evidence], item['start'], item['end'])
+                if mapped:
+                    item['words'] = [{'text': w['text'], 'start': w['start_ms'], 'end': w['end_ms']} for w in mapped]
             for key in ('avg_logprob', 'no_speech_prob'):
                 if alignment._number(row.get(key)):
                     item[key] = float(row[key])
@@ -193,12 +208,14 @@ def request_api(path, config, locale):
     boundary = 'Metaxy' + uuid.uuid4().hex
     data = bytearray()
     model = config['model'].lower()
-    fields = {'model': config['model'], 'response_format': response_format(config)}
+    fields = [('model', config['model']), ('response_format', response_format(config))]
+    if response_format(config) == 'verbose_json':
+        fields += [('timestamp_granularities[]', 'word'), ('timestamp_granularities[]', 'segment')]
     if 'diarize' in model:
-        fields['chunking_strategy'] = 'auto'
+        fields.append(('chunking_strategy', 'auto'))
     if locale != 'auto':
-        fields['language'] = locale.replace('_', '-').split('-')[0]
-    for name, value in fields.items():
+        fields.append(('language', locale.replace('_', '-').split('-')[0]))
+    for name, value in fields:
         data.extend(('--' + boundary + '\r\nContent-Disposition: form-data; name="' + name + '"\r\n\r\n' + value + '\r\n').encode())
     data.extend(('--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n').encode())
     data.extend(path.read_bytes())
@@ -245,7 +262,8 @@ class Backend:
             from types import SimpleNamespace
             runtime = legacy or transcribe
             options = copy.copy(args) if args else SimpleNamespace(language=config.get('locale', 'auto'), no_diarize=True, speakers=0, no_repair=True, keep_echo=True)
-            options.model = config.get('model') or 'ggml-large-v3.bin'
+            requested_model = config.get('model')
+            options.model = runtime.DEFAULT_MODEL if requested_model in (None, '', 'auto') else requested_model
             options.stt_timeout = config.get('timeoutSeconds', 300)
             if '/' not in options.model and not options.model.endswith('.bin'):
                 options.model = 'ggml-' + options.model.removeprefix('ggml-') + '.bin'

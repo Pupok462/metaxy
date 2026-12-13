@@ -153,10 +153,13 @@ import Carbon.HIToolbox
         // SwiftUI exports virtual AX elements outside the in-process NSView
         // tree. Use the same external AX bridge as the existing native suite.
         let executable=Bundle.main.executableURL!, pid=getpid()
+        let snapshot = try? await accessibilitySnapshot()
+        let label = snapshot?.rows.first { $0.role == kAXButtonRole &&
+            ($0.label == title || $0.label.hasPrefix(title + ",")) }?.label ?? title
         let pressed=await Task.detached {
             let process=Process(), output=Pipe()
             process.executableURL=executable
-            process.arguments=["--v2-orb-ax",String(pid),title]
+            process.arguments=["--v2-orb-ax",String(pid),label]
             process.standardOutput=output
             do {
                 try process.run()
@@ -557,14 +560,14 @@ import Carbon.HIToolbox
             try capture("tour-model-center",ui.remote())
             try check(await press("Подключения",window:ui.remote()),"the user opens the actual model-center row")
             try await connected(.modelConnections)
-            try check(ui.surface.drawer == .settings && ui.pages.page == .models,"the row opens connections with tasks and waits for Add connection")
+            try check(ui.surface.drawer == .settings && ui.pages.page == .models,"the row opens connections with tasks and waits for the speech row")
             await settle(450)
             _ = await press("Диктовка",window:ui.remote())
             ui.settings(.routes)
             try check(ui.flow.progress.step == .modelConnections && ui.pages.page == .models,"waiting and unrelated settings cannot skip or replace the connections-tab target")
             try await unrelatedInputCannotReplaceAnchor(.modelConnections)
             try capture("tour-connections-tab",ui.remote())
-            try check(await press("Добавить подключение",window:ui.remote()),"the user selects the actual Add connection row")
+            try check(await press("Перевод речи",window:ui.remote()),"the user selects the actual speech connection row")
             ui.settings(.keys)
             try await connected(.models)
             try check(ui.pages.page == .modelConnections,"repeated tab activation during folding retains the destination explanation")
@@ -577,7 +580,7 @@ import Carbon.HIToolbox
             ui.surface.firstLaunchMotion.reducedMotionOverride=true
             try check(await press("Назад",window:ui.remote()),"Back returns from connections to its real navigation step")
             try await connected(.modelConnections)
-            try check(ui.pages.page == .models,"Back restores connections and the Add connection row")
+            try check(ui.pages.page == .models,"Back restores connections and the speech row")
             try check(await press("Продолжить обучение позже",window:ui.remote()),"the connections navigation step can pause")
             try check(FirstLaunchProgress(defaults:defaults).step == .modelConnections,"the pending user click survives saved progress")
             _ = await readableCoach()
@@ -588,7 +591,7 @@ import Carbon.HIToolbox
             try check(ui.pages.page == .home,"Back restores real settings home")
             try check(await press("Подключения",window:ui.remote()),"the model-center row can be rehearsed after Back")
             try await connected(.modelConnections)
-            try check(await press("Добавить подключение",window:ui.remote()),"the Add connection row can be rehearsed after Back")
+            try check(await press("Перевод речи",window:ui.remote()),"the speech connection row can be rehearsed after Back")
             try await connected(.models)
             ui.surface.firstLaunchMotion.reducedMotionOverride=nil
             try await unrelatedInputCannotReplaceAnchor(.models)

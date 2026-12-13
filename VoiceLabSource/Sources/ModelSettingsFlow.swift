@@ -40,6 +40,18 @@ enum ModelTask: String, CaseIterable, Hashable {
         default: return .connectionFlow(.task(self))
         }
     }
+    /// Speech has one connection type, so start at the service picker.
+    var connectionPage: PreferencesPage {
+        .connectionFlow(self == .speech || self == .captions ? .kind(.cloud, self) : .types(self))
+    }
+    static func displayed(on page: PreferencesPage) -> Self? {
+        switch page {
+        case .speechModel: return .speech
+        case .captionSource: return .captions
+        case .connectionFlow(.task(let task)): return task
+        default: return nil
+        }
+    }
     func accepts(_ adapter: ModelConnectionAdapter) -> Bool {
         switch self {
         case .dictation, .meetings: return adapter.stt != nil

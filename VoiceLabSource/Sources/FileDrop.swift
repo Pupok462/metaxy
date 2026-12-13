@@ -18,7 +18,7 @@ enum FileJobPreset: String, CaseIterable, Identifiable {
     case transcript, translatedText, dubbed, subtitles, multivoice
     var id: String { rawValue }
     static func available(_ kind: FileJobKind) -> [Self] {
-        kind == .audio ? [.transcript, .translatedText, .dubbed] : [.transcript, .subtitles, .multivoice]
+        kind == .audio ? [.transcript, .translatedText] : [.transcript, .subtitles, .multivoice]
     }
     var title: String {
         switch self {
@@ -27,15 +27,6 @@ enum FileJobPreset: String, CaseIterable, Identifiable {
         case .dubbed: return "Перевод голосом"
         case .subtitles: return "Субтитры"
         case .multivoice: return "Многоголосый перевод"
-        }
-    }
-    var detail: String {
-        switch self {
-        case .transcript: return "Полный транскрипт: кто и когда говорил, очищенный текст и итоги"
-        case .translatedText: return "Транскрипт и перевод по репликам"
-        case .dubbed: return "Озвучка на другом языке поверх приглушённого оригинала"
-        case .subtitles: return "Видео с дорожкой субтитров: включаются и выключаются в плеере. Плюс файлы SRT и VTT"
-        case .multivoice: return "Каждый говорящий своим голосом поверх приглушённого оригинала, субтитры перевода — дорожкой в том же видео"
         }
     }
     var symbol: String {
@@ -80,7 +71,7 @@ struct FileJob: Equatable {
     var modes: [String] {
         switch preset {
         case .transcript: return []
-        case .translatedText: return ["translate", "subtitles"]
+        case .translatedText: return ["translate"]
         case .dubbed: return ["translate", "dub"]
         case .subtitles: return subtitleLanguage == "source" ? ["subtitles"] : ["translate", "subtitles"]
         case .multivoice: return ["translate", "dub"]
@@ -141,7 +132,6 @@ struct FileTargetLanguage: Identifiable, Hashable {
     @Published var kind: FileJobKind = .audio
     @Published var preset: FileJobPreset = .transcript
     @Published var target = "ru"
-    @Published var source = "ru"
     @Published var subtitleLanguage = "target"
     @Published var burnSubtitles = false
     @Published var voice: FileVoiceProvider = .auto
@@ -162,7 +152,6 @@ struct FileTargetLanguage: Identifiable, Hashable {
         guard !importing, let url = urls.first(where: Self.accepts) else { return false }
         self.hq = hq
         select(url)
-        source = defaults.string(forKey: Self.sourceKey) ?? (defaults.string(forKey: "target").map { String($0.prefix(2)) } ?? "ru")
         target = defaults.string(forKey: Self.targetKey) ?? (defaults.string(forKey: "target").map { String($0.prefix(2)) } ?? "ru")
         voice = defaults.string(forKey: Self.voiceKey).flatMap(FileVoiceProvider.init(rawValue:)) ?? .auto
         return true
@@ -206,7 +195,7 @@ struct FileTargetLanguage: Identifiable, Hashable {
     func choose(kind: FileJobKind) { openPanel(kind: kind) { [weak self] url in self?.select(url) } }
 
     var job: FileJob {
-        FileJob(preset: preset, target: target, source: source, subtitleLanguage: subtitleLanguage, burnSubtitles: burnSubtitles, voice: voice)
+        FileJob(preset: preset, target: target, source: "auto", subtitleLanguage: subtitleLanguage, burnSubtitles: burnSubtitles, voice: voice)
     }
 
     var canStart: Bool {
@@ -222,7 +211,6 @@ struct FileTargetLanguage: Identifiable, Hashable {
         importing = true; message = "Готовлю файл…"; runID = nil
         defaults.set(preset.rawValue, forKey: Self.presetKey(kind)); defaults.set(target, forKey: Self.targetKey)
         defaults.set(voice.rawValue, forKey: Self.voiceKey)
-        defaults.set(source, forKey: Self.sourceKey)
         let job = self.job, defaults = self.defaults
         Task {
             do {
@@ -244,55 +232,9 @@ struct FileTargetLanguage: Identifiable, Hashable {
     }
 }
 
-private struct FileJobSeparator: View {
-    var body: some View {
-        Rectangle().fill(.white.opacity(0.12)).frame(height: 0.5).padding(.leading, 38).padding(.trailing, 8)
-    }
-}
-
-/// Shared frame of both file screens: the file, its modes, the kind-specific options, the result.
-/// Every choice with a list opens its own page, like the rest of the settings.
-private struct FileJobScreen<Options: View>: View {
-    let kind: FileJobKind
-    @ObservedObject var controller: FileDropController
-    @ObservedObject var hq: TranscriptHQ
-    @ObservedObject var vm: Interpreter
-    @ObservedObject var settings: MeetingProcessingController
-    let open: (PreferencesPage) -> Void
-    @ViewBuilder var options: (FileJobPreset) -> Options
-
-    var body: some View {
-        let preset = controller.preset
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsRow(title: controller.file?.lastPathComponent ?? "", icon: kind == .video ? "film" : "waveform",
-                        value: "Другой файл", translateTitle: false) { controller.choose(kind: kind) }
-            SettingsRow(title: "Язык файла", icon: "character.bubble", value: fileTargetName(controller.source),
-                        translateValue: false) { open(.fileSource) }
-            FileJobSeparator()
-            ForEach(FileJobPreset.available(kind)) { option in
-                VoiceSettingChoice(title: option.title, symbol: option.symbol, selected: preset == option) {
-                    controller.preset = option
-                }
-            }
-            Text(L10n.text(preset.detail)).modifier(VoiceSettingNote())
-            options(preset)
-            if !controller.message.isEmpty {
-                Text(L10n.text(controller.message)).modifier(VoiceSettingNote()).textSelection(.enabled)
-            }
-            FileJobSeparator()
-            FileJobFooter(controller: controller, hq: hq, vm: vm, settings: settings)
-        }
-        .padding(.horizontal, 6)
-    }
-}
-
 private func fileTargetName(_ code: String) -> String {
     L10n.languageName(code, russian: FileTargetLanguage.all.first { $0.code == code }?.name ?? code)
 }
-
-private let fileSubtitleOptions: [(String, String)] = [
-    ("source", "На языке оригинала"), ("target", "В переводе"), ("both", "Оригинал и перевод"),
-]
 
 private struct FileJobTargetRow: View {
     @ObservedObject var controller: FileDropController
@@ -312,17 +254,6 @@ private struct FileJobVoiceRow: View {
     }
 }
 
-private struct FileJobProviderNote: View {
-    @ObservedObject var controller: FileDropController
-    private var note: String {
-        if !controller.preset.speaks { return "Перевод — локальной моделью или моделью обработки текста из настроек." }
-        return controller.voice == .auto || controller.voice == .apple
-            ? "Перевод — локальной моделью или моделью обработки текста из настроек. Голоса — своя локальная озвучка, если настроена, иначе системные голоса Apple."
-            : "Текст перевода уйдёт в выбранный сервис озвучки. Нужен его ключ в «Подключениях»."
-    }
-    var body: some View { Text(L10n.text(note)).modifier(VoiceSettingNote()) }
-}
-
 /// «Перевести на»: its own page with the searchable language list.
 struct FileTargetChoices: View {
     @ObservedObject var controller: FileDropController
@@ -331,17 +262,6 @@ struct FileTargetChoices: View {
         MeetingLanguageChoices(languages: FileTargetLanguage.all.map { ($0.code, L10n.languageName($0.code, russian: $0.name)) },
                                selection: controller.target) {
             controller.target = $0; back()
-        }
-    }
-}
-
-struct FileSourceChoices: View {
-    @ObservedObject var controller: FileDropController
-    let back: () -> Void
-    var body: some View {
-        MeetingLanguageChoices(languages: FileTargetLanguage.all.map { ($0.code, L10n.languageName($0.code, russian: $0.name)) },
-                               selection: controller.source) {
-            controller.source = $0; back()
         }
     }
 }
@@ -357,41 +277,28 @@ struct FileVoiceChoices: View {
                     controller.voice = provider; back()
                 }
             }
-            FileJobProviderNote(controller: controller)
         }.padding(.horizontal, 6)
     }
 }
 
-/// «Субтитры»: which language the subtitle track carries.
+/// A subtitle language is chosen in one step, including the original language.
 struct FileSubtitleChoices: View {
     @ObservedObject var controller: FileDropController
     let back: () -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(fileSubtitleOptions, id: \.0) { option in
-                VoiceSettingChoice(title: option.1, selected: controller.subtitleLanguage == option.0) {
-                    controller.subtitleLanguage = option.0; back()
-                }
-            }
-        }.padding(.horizontal, 6)
+        MeetingLanguageChoices(
+            languages: [("source", L10n.text("На языке оригинала"))]
+                + FileTargetLanguage.all.map { ($0.code, fileTargetName($0.code)) },
+            selection: controller.subtitleLanguage == "source" ? "source" : controller.target
+        ) { code in
+            controller.subtitleLanguage = code == "source" ? "source" : "target"
+            if code != "source" { controller.target = code }
+            back()
+        }
     }
 }
 
-/// «Дополнительно»: burning the subtitles into the picture, for places that ignore a subtitle track.
-struct FileAdvancedControls: View {
-    @ObservedObject var controller: FileDropController
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VoiceSettingSwitch(title: "Вшить субтитры в изображение", icon: "rectangle.on.rectangle", value: $controller.burnSubtitles)
-            Text(L10n.text(controller.burnSubtitles
-                ? "Субтитры станут частью картинки — их будет видно везде, но выключить их уже нельзя."
-                : "Субтитры идут отдельной дорожкой. В QuickTime выбери их язык в меню субтитров. Вшить стоит для Телеграма и соцсетей, если они не показывают дорожку."))
-                .modifier(VoiceSettingNote())
-        }.padding(.horizontal, 6)
-    }
-}
-
-/// A dropped or chosen voice message.
+/// A transcript is always produced; translation is an optional next stage.
 struct VoiceFileControls: View {
     @ObservedObject var controller: FileDropController
     @ObservedObject var hq: TranscriptHQ
@@ -400,18 +307,38 @@ struct VoiceFileControls: View {
     let open: (PreferencesPage) -> Void
 
     var body: some View {
-        FileJobScreen(kind: .audio, controller: controller, hq: hq, vm: vm, settings: settings, open: open) { preset in
-            if preset.needsTarget {
-                FileJobSeparator()
+        VStack(alignment: .leading, spacing: 0) {
+            VoiceSettingSwitch(title: "Перевод текста", icon: "character.bubble", value: Binding(
+                get: { controller.preset == .translatedText },
+                set: { controller.preset = $0 ? .translatedText : .transcript }))
+            if controller.preset == .translatedText {
                 FileJobTargetRow(controller: controller, open: open)
-                if preset.speaks { FileJobVoiceRow(title: "Голос", controller: controller, open: open) }
             }
-        }
+            FileJobStatus(controller: controller)
+            FileJobFooter(controller: controller, hq: hq, vm: vm, settings: settings)
+        }.padding(.horizontal, 6)
     }
 }
 
-/// A dropped or chosen video.
+/// The video entry page only chooses the next page, never starts processing.
 struct VideoFileControls: View {
+    @ObservedObject var controller: FileDropController
+    let open: (PreferencesPage) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(FileJobPreset.available(.video)) { option in
+                SettingsRow(title: option.title, icon: option.symbol) {
+                    controller.preset = option
+                    open(.videoProcessing(option))
+                }
+            }
+        }.padding(.horizontal, 6)
+    }
+}
+
+struct VideoProcessingControls: View {
+    let preset: FileJobPreset
     @ObservedObject var controller: FileDropController
     @ObservedObject var hq: TranscriptHQ
     @ObservedObject var vm: Interpreter
@@ -419,21 +346,42 @@ struct VideoFileControls: View {
     let open: (PreferencesPage) -> Void
 
     var body: some View {
-        FileJobScreen(kind: .video, controller: controller, hq: hq, vm: vm, settings: settings, open: open) { preset in
-            if preset.needsTarget {
-                FileJobSeparator()
-                if preset == .subtitles {
-                    SettingsRow(title: "Субтитры", icon: "captions.bubble",
-                                value: fileSubtitleOptions.first { $0.0 == controller.subtitleLanguage }?.1 ?? "В переводе") { open(.fileSubtitles) }
-                }
-                if preset != .subtitles || controller.subtitleLanguage != "source" {
-                    FileJobTargetRow(controller: controller, open: open)
-                }
-                if preset.speaks { FileJobVoiceRow(title: "Голоса", controller: controller, open: open) }
-                SettingsRow(title: "Дополнительно", icon: "slider.horizontal.3",
-                            value: controller.burnSubtitles ? "Субтитры вшиты" : "") { open(.fileAdvanced) }
+        VStack(alignment: .leading, spacing: 0) {
+            if preset == .subtitles {
+                SettingsRow(title: "Язык субтитров", icon: "character.bubble",
+                            value: controller.subtitleLanguage == "source" ? L10n.text("На языке оригинала") : fileTargetName(controller.target),
+                            translateValue: false) { open(.fileSubtitles) }
+            } else if preset == .multivoice {
+                FileJobTargetRow(controller: controller, open: open)
+                FileJobVoiceRow(title: "Голоса", controller: controller, open: open)
             }
+            if preset == .subtitles || preset == .multivoice {
+                VoiceSettingSwitch(title: "Вшить субтитры в видео", icon: "captions.bubble", value: $controller.burnSubtitles)
+            }
+            FileJobStatus(controller: controller)
+            FileJobFooter(controller: controller, hq: hq, vm: vm, settings: settings)
+        }.padding(.horizontal, 6)
+    }
+}
+
+private struct FileJobStatus: View {
+    @ObservedObject var controller: FileDropController
+    var body: some View {
+        if !controller.message.isEmpty && !controller.importing {
+            Text(L10n.text(controller.message)).modifier(VoiceSettingNote()).textSelection(.enabled)
         }
+    }
+}
+
+private struct FileProcessAction: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(StudioGlassPalette.icon)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(StudioGlassPalette.icon.opacity(configuration.isPressed ? 0.18 : 0.09)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(StudioGlassPalette.icon.opacity(0.13), lineWidth: 0.5))
+            .opacity(configuration.isPressed ? 0.85 : 1)
     }
 }
 
@@ -447,7 +395,16 @@ private struct FileJobFooter: View {
         if let id = controller.runID, let job = hq.jobs[id], !job.failed {
             if job.complete {
                 SettingsRow(title: "Открыть «Материалы»", icon: "folder") {
-                    NSWorkspace.shared.open(job.directory.appendingPathComponent("Материалы"))
+                    let materials = job.directory.appendingPathComponent("Материалы")
+                    let data = try? Data(contentsOf: materials.appendingPathComponent(".file-modes.json"))
+                    let report = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                    let media = (report?["files"] as? [String] ?? []).compactMap { name -> URL? in
+                        guard (name as NSString).lastPathComponent == name else { return nil }
+                        let url = materials.appendingPathComponent(name)
+                        return ["mp4", "m4a"].contains(url.pathExtension) && FileManager.default.fileExists(atPath: url.path) ? url : nil
+                    }
+                    if media.isEmpty { NSWorkspace.shared.open(materials) }
+                    else { NSWorkspace.shared.activateFileViewerSelecting(media) }
                 }
                 if !job.fileError.isEmpty { Text(L10n.text(job.fileError)).modifier(VoiceSettingNote()).textSelection(.enabled) }
             } else {
@@ -460,13 +417,27 @@ private struct FileJobFooter: View {
         // A completed/failed job keeps its result, but never hides the action
         // that applies the current options (including changes made after it).
         if controller.runID == nil || controller.runID.map({ !hq.isProcessing($0) }) == true {
-            HStack(spacing: 8) {
-                Text(L10n.text("Результат появится в папке «Материалы» этой записи.")).modifier(VoiceSettingNote())
-                Button(L10n.text(controller.runID == nil ? "Обработать" : "Повторить")) {
-                    if settings.requiresConsent && !vm.presentAutomaticCallConsent() { return }
-                    controller.start()
-                }.buttonStyle(SettingsGlassAction()).disabled(!controller.canStart)
+            Button {
+                if settings.requiresConsent && !vm.presentAutomaticCallConsent() { return }
+                controller.start()
+            } label: {
+                HStack(spacing: 8) {
+                    if controller.importing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "play.fill").font(.system(size: 11, weight: .semibold))
+                    }
+                    Text(L10n.text(controller.importing ? "Готовлю файл…" : controller.runID == nil ? "Обработать" : "Повторить"))
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
+            .buttonStyle(FileProcessAction())
+            .accessibilityLabel(L10n.text(controller.importing ? "Готовлю файл…" : controller.runID == nil ? "Обработать" : "Повторить"))
+            .disabled(!controller.canStart)
+            .opacity(controller.canStart || controller.importing ? 1 : 0.45)
+            .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 8)
         }
     }
 }

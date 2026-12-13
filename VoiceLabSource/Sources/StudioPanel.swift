@@ -364,8 +364,12 @@ struct StudioRemote: View {
                         .help(L10n.text("Закрыть настройки"))
                         .disabled(surface.firstLaunchActive)
                 }
+                if settings, let task = ModelTask.displayed(on: pages.page) {
+                    AddModelConnectionButton(task: task, pages: pages, showHint: { surface.setPanelHint($0, anchor: $1) })
+                        .disabled(surface.firstLaunchActive)
+                }
                 if settings && pages.page == .diagnosticReadiness {
-                    CallReadinessRefreshButton(vm: vm, showHint: { surface.panelHintText = $0 })
+                    CallReadinessRefreshButton(vm: vm, showHint: { surface.setPanelHint($0, anchor: $1) })
                 }
             }
             .padding(.leading, home ? 13 : 4).padding(.trailing, 6)
@@ -607,6 +611,7 @@ struct StudioRemote: View {
                               // but their departing header must be the latest page.
                               menuContentRevision: surface.drawer == .settings
                                   ? AnyHashable("\(pages.page)|\(surface.modelSubmenu?.settingsChoiceTitle ?? "")") : nil,
+                              menuContentAlignment: surface.drawer == .settings ? .topLeading : .center,
                               menuRadius: corner,
                               menuInteractive: !showingHint, menuNeckWidth: showingHint ? 3.2 : nil,
                               settingsTint: tint, animated: animate,
@@ -991,7 +996,8 @@ struct StudioRemote: View {
         let worldHub = placement.visibleHub(radial: surface.wheelOpen)
         let gripOffset = surface.wheelOpen ? 0 : (pose?.side.inward ?? 0) * (pose?.pull ?? 0)
         OrbJellyMark(jelly: surface.jelly, hub: hub, worldHub: worldHub, pose: pose, radial: surface.wheelOpen, peek: peek,
-                     screen: placement.captionScreen, size: surface.wheelOpen ? 40 : StickyOrbGeometry.orbDiameter) { width in
+                     screen: placement.captionScreen, size: surface.wheelOpen ? 40 : StickyOrbGeometry.orbDiameter,
+                     recording: activity.recording) { width in
             if surface.editingOrder {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.system(size: min(17, width * 0.72), weight: .medium)).foregroundStyle(StudioGlassPalette.icon)
@@ -1243,6 +1249,12 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var roundControlZones: [OrbControl:CGRect] = [:]
     private var interactiveZones: [CGRect] = []
     private var pointerObserver: Timer?
+    private var dragBoardVersion = NSPasteboard(name: .drag).changeCount
+    private var mediaDragStart: TimeInterval?
+    private var nativeMediaDrag = false
+    private var trackingMousePress = false
+    private var dropReleaseDeadline: TimeInterval?
+    private var fileDragActive: Bool { nativeMediaDrag || mediaDragStart != nil || dropReleaseDeadline != nil }
     private var pointerMoveMonitor: Any?
     private let compactEdgeInput = CompactEdgeInputSurface()
     private var volumeScroll = OrbVolumeScroll()
@@ -1417,6 +1429,8 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
                 if let feedback = self.vm.endCallTranslationPress(completed:completed,keyboard:true) {
                     self.navigation.modeFeedback = feedback
                 }
+            case .incoming:
+                self.navigation.modeFeedback = self.vm.endIncomingTranslationPress(completed:completed,keyboard:true)
             case .ownCaptions: self.vm.endNotebookSpeech(keyboard:true)
             case .interruptOriginal: self.vm.endNotebookInterrupt(keyboard:true)
             default: self.vm.endHeldTranslation()
@@ -1612,7 +1626,7 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
             vm.beginLocalVoiceFeedback(.legacyHold)
             holdFeedback = vm.beginHeldTranslation()
             navigation.modeFeedback = holdFeedback
-        case .incoming:if vm.active{toggleIncomingVoice()}
+        case .incoming: navigation.modeFeedback = vm.beginIncomingTranslationPress(keyboard:true)
         case .captions:if vm.active{toggleCaptions()}
         }
     }
@@ -1999,6 +2013,7 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
     }
 
     private func hideRemote() {
+        endMediaDrag()
         shrinkTask?.cancel(); edgeSettle?.cancel(); captionSnap?.cancel()
         compactEdgeInput.finishAndHide()
         keyboardControls = false
@@ -2079,11 +2094,21 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
                 return self.interactiveZones.contains { $0.contains(point) }
             }
             host.moveGroup = { [weak self] delta, finished in self?.moveOrb(by: delta, finished: finished) }
+            host.fileDragActive = { [weak self] in self?.fileDragActive == true }
+            host.acceptsDropAt = { [weak self] point in
+                self?.mediaTarget(at: point)?.accepts == true
+            }
             host.dropFiles = { [weak self] files in
                 guard let self else { return false }
                 guard FileDropController.shared.prepare(files, hq: self.vm.transcriptHQ) else { return false }
+                self.endMediaDrag()
                 // The mode choice is a settings page on the same glass as every other panel.
-                DispatchQueue.main.async { self.openSettings(FileDropController.shared.kind == .video ? .videoFile : .voiceFile) }
+                let file = FileDropController.shared.file
+                let delay = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.0 : 0.18
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, !self.surface.hidden, FileDropController.shared.file == file else { return }
+                    self.openSettings(FileDropController.shared.kind == .video ? .videoFile : .voiceFile)
+                }
                 return true
             }
             host.dropHover = { [weak self] location, accepted in self?.fileDragHover(location, accepted: accepted) }
@@ -2123,7 +2148,7 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
             // the cursor. Observe those moves directly, rather than waiting
             // for the next polling tick before arming the very first click.
             // Mouse-only NSEvent monitors do not require keyboard event access.
-            pointerMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+            pointerMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updatePointerPassThrough() }
             }
             // Polling is a fallback and also releases a hover after its grace
@@ -2211,33 +2236,90 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
         return remote.isVisible && !surface.dragging && path.contains(point)
     }
 
-    /// A Finder drag delivers no mouseMoved, so the host feeds hover from drag events:
-    /// the orb leans like under the pointer and a caption says whether the file fits.
-    private func fileDragHover(_ location: CGPoint?, accepted: Bool) {
-        guard let location, !surface.hidden, let placement = surface.placement,
-              placement.ringFrame.insetBy(dx: -12, dy: -12).contains(location) else {
-            if surface.hintOnOrb, surface.panelHintText != nil { surface.setDropHint(nil); layoutRemote() }
-            surface.jelly.hover(pointer: nil, edge: surface.edgePose?.side, peek: surface.expanded || (surface.hovered == .voice && !surface.dragging))
-            return
+    private func mediaTarget(at point: CGPoint) -> OrbFileTarget? {
+        guard !surface.hidden, !surface.dragging, !surface.editingOrder, !vm.firstLaunchSetupActive,
+              !FileDropController.shared.importing, let placement = surface.placement else { return nil }
+        return OrbFileTarget(pointer: point, placement: placement, radial: surface.wheelOpen,
+                             edge: surface.edgePose?.side, motion: surface.jelly.fileMotion, peek: surface.jelly.pose.peek)
+    }
+
+    private func endMediaDrag() {
+        dropReleaseDeadline = nil
+        nativeMediaDrag = false
+        mediaDragStart = nil
+        if surface.jelly.fileMotion.target != nil {
+            surface.jelly.fileTarget(nil)
+            surface.jelly.hover(pointer: nil, edge: surface.edgePose?.side, peek: surface.expanded)
         }
-        let hub = placement.visibleHub(radial: surface.wheelOpen)
-        let onHub = OrbHubHitRegion.hoverContains(location, hub: hub, pose: surface.edgePose, radial: surface.wheelOpen)
-        surface.jelly.hover(pointer: onHub && !surface.wheelOpen ? CGPoint(x: location.x - hub.x, y: location.y - hub.y) : nil,
-                            edge: surface.edgePose?.side, peek: onHub || surface.expanded)
-        let text = accepted ? "Отпусти — выберем, что сделать" : "Этот файл не подходит"
-        if surface.panelHintText != text { surface.setDropHint(text); layoutRemote() }
+    }
+
+    private func fileDragHover(_ location: CGPoint?, accepted: Bool) {
+        nativeMediaDrag = location != nil && accepted
+        if let location, accepted, let target = mediaTarget(at: location) {
+            surface.jelly.fileTarget(target)
+            surface.jelly.hover(pointer: nil, edge: surface.edgePose?.side, peek: true)
+        }
+        let rejected = !accepted && location.map { mediaTarget(at: $0)?.accepts == true } == true
+        if rejected && surface.panelHintText != "Этот файл не подходит" {
+            surface.setDropHint("Этот файл не подходит")
+            layoutRemote()
+        } else if !rejected && surface.hintOnOrb && surface.panelHintText != nil {
+            surface.setDropHint(nil)
+            layoutRemote()
+        }
+    }
+
+    // Finder may publish file URLs before draggingEntered. Only inspect a new
+    // drag pasteboard generation, never a previous drag left behind on click.
+    private func trackMediaDrag() -> Bool {
+        let down = NSEvent.pressedMouseButtons & 1 != 0
+        guard down else {
+            // Mouse-up can precede AppKit's performDragOperation. Keep the
+            // destination armed until delivery, with a bounded cancellation fallback.
+            if fileDragActive {
+                let now = ProcessInfo.processInfo.systemUptime
+                if dropReleaseDeadline == nil { dropReleaseDeadline = now + 0.12 }
+                if now < (dropReleaseDeadline ?? now), mediaTarget(at: NSEvent.mouseLocation)?.accepts == true {
+                    return true
+                }
+            }
+            if trackingMousePress || fileDragActive || surface.jelly.fileMotion.target != nil {
+                trackingMousePress = false
+                dragBoardVersion = NSPasteboard(name: .drag).changeCount
+                endMediaDrag()
+            }
+            return false
+        }
+        if dropReleaseDeadline != nil { endMediaDrag() }
+        trackingMousePress = true
+        guard remote?.isVisible == true, !surface.hidden, !surface.dragging else { return false }
+        let board = NSPasteboard(name: .drag)
+        let now = ProcessInfo.processInfo.systemUptime
+        if board.changeCount != dragBoardVersion {
+            dragBoardVersion = board.changeCount
+            let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+            mediaDragStart = urls?.contains(where: FileDropController.accepts) == true ? now : nil
+        }
+        let mouse = NSEvent.mouseLocation
+        guard let target = mediaTarget(at: mouse), let remote else { endMediaDrag(); return false }
+        let nearby = surface.placement?.ringFrame.insetBy(dx: -44, dy: -44).contains(mouse) == true
+        let discover = nearby && board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        if discover || fileDragActive {
+            let passThrough = !target.accepts
+            if remote.ignoresMouseEvents != passThrough { remote.ignoresMouseEvents = passThrough }
+        }
+        guard nativeMediaDrag || mediaDragStart.map({ target.accepts || now - $0 >= 0.16 }) == true else {
+            if surface.jelly.fileMotion.target != nil { endMediaDrag() }
+            return false
+        }
+        surface.jelly.hover(pointer: nil, edge: surface.edgePose?.side, peek: true)
+        surface.jelly.fileTarget(target)
+        return true
     }
 
     private func updatePointerPassThrough() {
         compactEdgeInput.recoverLostRelease()
-        // A file dragged from Finder keeps the button down, so normal hover
-        // logic is paused: open the orb to the drop while it is over Orbiz.
-        if NSEvent.pressedMouseButtons != 0, !surface.hidden, let remote, remote.isVisible,
-           let ring = surface.placement?.ringFrame, ring.insetBy(dx: -12, dy: -12).contains(NSEvent.mouseLocation),
-           NSPasteboard(name: .drag).canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) {
-            if remote.ignoresMouseEvents { remote.ignoresMouseEvents = false }
-            return
-        }
+        if trackMediaDrag() { return }
         guard !surface.hidden, let remote,remote.isVisible,NSEvent.pressedMouseButtons == 0 else { return }
         let mouse=NSEvent.mouseLocation
         let point=CGPoint(x:mouse.x-remote.frame.minX,y:remote.frame.maxY-mouse.y)
@@ -2289,7 +2371,7 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
             compactEdgeInput.retainCaptureOnly()
             return true
         }
-        guard !surface.firstLaunchMotion.retained, !surface.hidden, remote.isVisible, vm.activityState.attention == .none, surface.usesCompactEdgeMask, !keyboardControls,
+        guard surface.jelly.fileMotion.target == nil, !surface.firstLaunchMotion.retained, !surface.hidden, remote.isVisible, vm.activityState.attention == .none, surface.usesCompactEdgeMask, !keyboardControls,
               !remote.acceptsTextEntry, let placement = surface.placement, let pose = surface.edgePose else {
             compactEdgeInput.hide()
             return false
@@ -2441,6 +2523,9 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
             visual: visual, menu: navigation.activityRepairTarget != nil,
             avoiding: surface.captions && !placement.captionDock.isNull ? [surface.captionDocking.header(dock: placement.captionDock, in: placement.captionScreen)] : [])
         var result = placement.bounds.union(ornaments.envelope)
+        let hub = placement.visibleHub(radial: surface.wheelOpen)
+        let reach = (surface.wheelOpen ? placement.radius : StickyOrbGeometry.orbRadius) + 50
+        result = result.union(CGRect(x: hub.x - reach, y: hub.y - reach, width: 2 * reach, height: 2 * reach))
         if let hint = surface.attachedHint(in:placement) { result = result.union(hint.attachment.bounds).insetBy(dx:-1,dy:-1) }
         if surface.firstLaunchMotion.retained { result=result.union(surface.firstLaunchMotion.envelope).insetBy(dx:-2,dy:-2) }
         if surface.captionMotion.pose.retained { result=result.union(surface.captionMotion.pose.content).union(surface.captionMotion.pose.source) }

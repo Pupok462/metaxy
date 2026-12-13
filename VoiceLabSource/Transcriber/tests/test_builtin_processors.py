@@ -159,6 +159,33 @@ class BuiltinTests(unittest.TestCase):
         self.assertEqual((events[-1]["stage"], events[-1]["status"], events[-1]["detail"]), ("file-failed", "error", "Нет голоса"))
         self.assertEqual((results[-1].processor_id, results[-1].status), ("file-modes", "error"))
 
+    def test_imported_translation_waits_for_successful_clean(self):
+        import file_modes
+        (self.session / "file-job.json").write_text(json.dumps({"modes": ["translate"]}))
+        with patch.object(file_modes, "run") as modes:
+            results, events = self.run_chain(None)
+        modes.assert_not_called()
+        self.assertEqual(results[-1].processor_id, "file-modes")
+        self.assertEqual(events[-1]["stage"], "file-failed")
+        self.assertNotIn("file-complete", [event["stage"] for event in events])
+        self.assertIn("Обработка текста не завершена", events[-1]["detail"])
+
+    def test_cleaned_file_completes_without_optional_review(self):
+        import file_modes
+        for modes, produced in (([], None), (["translate"], ["Перевод.en.md"])):
+            with self.subTest(modes=modes):
+                (self.session / "file-job.json").write_text(json.dumps({"modes": modes}))
+                # Exercise a real clean run and its dependency; only review fails.
+                with patch.object(B, "validate_review", side_effect=ValueError("fixture review unavailable")), \
+                     patch.object(file_modes, "run", return_value=produced) as run_modes:
+                    results, events = self.run_chain(self.config())
+                self.assertEqual([result.status for result in results], ["complete", "error"])
+                run_modes.assert_called_once()
+                self.assertIn("file-complete", [event["stage"] for event in events])
+                text = (self.session / "Материалы" / "Транскрипт.md").read_text()
+                self.assertIn("да договорились.", text)
+                self.assertNotIn("Черновое", text)
+
     def test_translation_export_joins_deltas_preserving_boundaries_ids_and_raw_context(self):
         rows = []
         for kind, direction, flow, text in (

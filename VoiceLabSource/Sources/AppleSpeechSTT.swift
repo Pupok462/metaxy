@@ -6,6 +6,13 @@ struct STTSegment: Codable, Sendable {
     var start: Double
     var end: Double
     var text: String
+    var words: [STTWord]? = nil
+}
+
+struct STTWord: Codable, Sendable {
+    var text: String
+    var start: Double
+    var end: Double
 }
 
 struct STTResult: Codable, Sendable {
@@ -47,7 +54,7 @@ enum AppleSpeechSTT {
                 var segments: [STTSegment] = []
                 for try await result in transcriber.results {
                     let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty { segments.append(STTSegment(start: result.range.start.seconds, end: CMTimeRangeGetEnd(result.range).seconds, text: text)) }
+                    if !text.isEmpty { segments.append(segment(text, attributed: result.text, range: result.range)) }
                 }
                 return STTResult(segments: segments, engine: "apple.dictation", language: supported.identifier)
             }
@@ -61,13 +68,25 @@ enum AppleSpeechSTT {
                 var segments: [STTSegment] = []
                 for try await result in transcriber.results {
                     let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty { segments.append(STTSegment(start: result.range.start.seconds, end: CMTimeRangeGetEnd(result.range).seconds, text: text)) }
+                    if !text.isEmpty { segments.append(segment(text, attributed: result.text, range: result.range)) }
                 }
                 return STTResult(segments: segments, engine: "apple.speech", language: supported.identifier)
             }
             return try await finish(file, analyzer: analyzer, results: results)
         }
         throw NSError(domain: "AppleSpeech", code: 2, userInfo: [NSLocalizedDescriptionKey: "Apple не поддерживает язык \(identifier) на этом Mac. Выбери другой язык или движок в «Модели и подключения»."])
+    }
+
+    @available(macOS 26, *)
+    private static func segment(_ text: String, attributed: AttributedString, range: CMTimeRange) -> STTSegment {
+        let words = attributed.runs.compactMap { run -> STTWord? in
+            guard let time = run.audioTimeRange else { return nil }
+            let word = String(attributed[run.range].characters)
+            guard !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return STTWord(text: word, start: time.start.seconds, end: CMTimeRangeGetEnd(time).seconds)
+        }
+        return STTSegment(start: range.start.seconds, end: CMTimeRangeGetEnd(range).seconds,
+                          text: text, words: words.isEmpty ? nil : words)
     }
 
     @available(macOS 26, *)

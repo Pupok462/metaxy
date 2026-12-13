@@ -65,7 +65,7 @@ struct OrbMeniscus {
         return table
     }()
 
-    private func wall(_ y: CGFloat) -> CGFloat {
+    func wall(_ y: CGFloat) -> CGFloat {
         guard moundHalf > 0, y < moundHalf else { return 0 }
         let u = y / moundHalf * 128
         let i = min(127, Int(u))

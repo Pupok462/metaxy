@@ -81,11 +81,19 @@ struct TranscriptHQConfiguration: Sendable {
         guard manifest["source"] as? String == "manual_import" else { return self }
         let object = try TranscriptHQDocument.json(job).0
         guard let source = object["source_language"] as? String else { return self }
-        guard FileTargetLanguage.all.contains(where: { $0.code == source }) else { throw CallError("Не выбран язык файла.") }
+        guard source == "auto" || FileTargetLanguage.all.contains(where: { $0.code == source }) else { throw CallError("Не выбран язык файла.") }
         var copy = self
         copy.language = source
         copy.stt?.locale = source
         copy.stt?.incomingLocale = source
+        // Apple requires a known locale. Imported files use the existing local
+        // multilingual recognizer instead of guessing from the call or Mac language.
+        if source == "auto", copy.stt?.adapter == .appleSpeech {
+            copy.stt?.adapter = .whisperCLI
+            copy.stt?.model = model?.path ?? "auto"
+            copy.stt?.executable = ""
+            copy.stt?.arguments = []
+        }
         return copy
     }
     /// Freeze the selected backend for the whole ASR + LLM attempt. Keeping the

@@ -610,6 +610,15 @@ final class Interpreter:ObservableObject {
         let keyboard: Bool
     }
     @Published private var callTranslationPress: CallTranslationPress?
+    private struct IncomingTranslationPress {
+        let began: TimeInterval
+        let token: UUID
+        let intent: CallTranslationPressPolicy.Intent
+        let keyboard: Bool
+        let mode: ListeningMode
+        let subtitles: Bool
+    }
+    private var incomingTranslationPress: IncomingTranslationPress?
     @Published private(set) var commandHoldActive = false
     private var commandHoldToken: UUID?
     var callTranslationHeld: Bool { commandHoldActive || heldOutgoingToken != nil }
@@ -1121,8 +1130,9 @@ final class Interpreter:ObservableObject {
                     self.validatedExpansion.insert(engine);self.expansionStatus[engine]="RU ↔ EN ✓"
                 }
             }
-            if let saved=self.restorableEngine(savedIn){self.inEngine=saved}
-            if let saved=self.restorableEngine(savedOut){self.outEngine=saved}
+            if let saved=self.restorableEngine(savedIn) ?? self.restorableEngine(savedOut) {
+                self.inEngine=saved; self.outEngine=saved
+            }
             self.keysLoading=false;self.checking=false;self.notice="";self.refresh()
         }
     }
@@ -1948,6 +1958,7 @@ final class Interpreter:ObservableObject {
         // Fixed disconnected routes never fall back; on reappearance the exact UID is re-opened.
     }
     private func closeIncoming(){
+        incomingTranslationPress = nil
         incomingRetry?.cancel();incomingRetry=nil
         inToken=UUID();inTask?.cancel();inTask=nil
         if let f=incoming{inStats=f.snapshot();f.close()}
@@ -1971,18 +1982,15 @@ final class Interpreter:ObservableObject {
         outgoing=nil;outStats=FlowStats();outLastAccounted=0;outMicDeviceID=nil;outLoopDeviceID=nil
     }
     var currentVoiceProfile:VoiceProfile?{VoiceProfile.allCases.first{$0.incoming==inEngine && $0.outgoing==outEngine}}
-    func applyVoiceProfile(_ profile:VoiceProfile){selectEngines(incoming:profile.incoming,outgoing:profile.outgoing,label:profile.title)}
+    func applyVoiceProfile(_ profile:VoiceProfile){selectTranslationModel(profile.incoming)}
     func selectModel(_ engine:VoiceEngine,direction:Direction){
-        selectEngines(incoming:direction == .incoming ? engine:inEngine,outgoing:direction == .outgoing ? engine:outEngine,label:engine.title)
+        selectTranslationModel(engine)
     }
     func selectTranslationModel(_ engine: VoiceEngine) {
-        selectEngines(incoming: engine, outgoing: duplex ? engine : outEngine, label: engine.chooserName)
+        selectEngines(incoming: engine, outgoing: engine, label: engine.chooserName)
     }
 
-    var translationModelSummary: String {
-        if !duplex || inEngine == outEngine { return inEngine.chooserName }
-        return "Мне · " + inEngine.chooserName + " / В звонок · " + outEngine.chooserName
-    }
+    var translationModelSummary: String { inEngine.chooserName }
 
     func cancelModelSwitch(){
         switchID=UUID();switchTask?.cancel();switchTask=nil;switchingModels=false;modelSwitchStatus=""
@@ -2061,6 +2069,13 @@ final class Interpreter:ObservableObject {
         guard selected.allSatisfy({credentialReady($0)}) else{notice="Нет ключа выбранной модели. Текущий перевод не изменён.";modelSwitchStatus=notice;return}
         guard selected.allSatisfy({$0.providerNames.isSubset(of:consentedProviders)}) else{notice="Этот провайдер не был согласован до начала звонка. Завершите сеанс и подтвердите согласие на него.";modelSwitchStatus=notice;return}
         if selected.isEmpty{inEngine=nextIn;outEngine=nextOut;incoming?.guardSpeechActs=currentVoiceProfile == .controlledIncoming;saveSettings();return}
+        // One speech model is one choice. Independent live handoffs can leave
+        // different engines behind when only one provider connection succeeds.
+        // Replace both streams under the existing session before applying it.
+        if nextIn == nextOut {
+            if reconnectTranslation(incoming: nextIn, outgoing: nextOut, now: ProcessInfo.processInfo.systemUptime) { saveSettings() }
+            modelSwitchStatus=notice;return
+        }
         let incomingReady = languageStreamDriver?.canSwitchLive?(.incoming) ?? (incoming?.canSwitchLive == true)
         let outgoingReady = languageStreamDriver?.canSwitchLive?(.outgoing) ?? (outgoing?.canSwitchLive == true)
         if inChange && needsIn && !incomingReady || outChange && needsOut && !outgoingReady{
@@ -3015,6 +3030,37 @@ final class Interpreter:ObservableObject {
         selectIncomingPresentation(mode, subtitles: captions)
         return listeningMode == mode && subtitlesEnabled == captions
     }
+    /// The incoming key uses the same tap/hold boundary as outgoing translation.
+    @discardableResult func beginIncomingTranslationPress(keyboard: Bool = false, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
+        guard incomingTranslationPress == nil else { return nil }
+        guard active, !translationPaused, !switchingModels, listeningMode != .muted else {
+            return active ? "Перевод сейчас недоступен. Проверь состояние сеанса." : "Сначала запусти сеанс."
+        }
+        let mode = listeningMode, captions = subtitlesEnabled
+        let intent: CallTranslationPressPolicy.Intent = mode.playsAudio ? (inPhase == .failed ? .retry : .stop) : .start
+        if intent == .start {
+            guard toggleIncomingMode(.voice, fromShortcut: true) else { return notice }
+        }
+        incomingTranslationPress = IncomingTranslationPress(began: now, token: inToken, intent: intent,
+            keyboard: keyboard, mode: mode, subtitles: captions)
+        return nil
+    }
+
+    @discardableResult func endIncomingTranslationPress(completed: Bool, keyboard: Bool = false, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
+        guard let press = incomingTranslationPress, press.keyboard == keyboard else { return nil }
+        incomingTranslationPress = nil
+        guard press.token == inToken, active, !translationPaused, !switchingModels else { return nil }
+        switch CallTranslationPressPolicy.release(press.intent, duration: now - press.began, completed: completed) {
+        case .finish:
+            selectIncomingPresentation(press.mode, subtitles: press.subtitles)
+        case .toggle:
+            if press.intent == .retry { selectIncomingPresentation(listeningMode, subtitles: subtitlesEnabled) }
+            else if !toggleIncomingMode(.voice, fromShortcut: true) { return notice }
+        case .latch, .none: break
+        }
+        return nil
+    }
+
     func toggleIncoming(){
         guard active else{return}
         if inPhase == .failed{
