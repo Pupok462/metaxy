@@ -1,0 +1,92 @@
+"""Speech clocks, short layouts, ASS escaping and actual libass highlight frames."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import captioning as cap
+import file_modes as fm
+
+
+def segment(text, words=None, end=4000):
+    return {"text": text, "start_ms": 0, "end_ms": end, "words": words or []}
+
+
+def word(text, start, end):
+    return {"text": text, "start_ms": start, "end_ms": end}
+
+
+class CaptionTests(unittest.TestCase):
+    def test_subword_tokens_and_zero_duration_punctuation(self):
+        words = [word(" При", 100, 200), word("вет", 200, 350), word(",", 350, 350),
+                 word(" мир", 500, 800), word("!", 800, 800)]
+        result = cap.match_words("Привет, мир!", words, 0, 1000)
+        self.assertEqual(result, [word("Привет,", 100, 350), word("мир!", 500, 800)])
+
+    def test_changed_text_invalid_or_coarse_clocks_are_not_word_evidence(self):
+        for words in ([word("другое", 0, 1000)], [word("Привет мир", 0, 1000)],
+                      [word("Привет", 0, 600), word("мир", 500, 1000)],
+                      [word("Привет", 0, float("nan"))]):
+            self.assertIsNone(cap.match_words("Привет мир", words, 0, 1000))
+
+    def test_phrases_follow_words_and_leave_long_silence_empty(self):
+        words = [word("Привет", 100, 350), word("мир", 400, 700), word("снова", 3000, 3400)]
+        phrases, report = cap.make_phrases([segment("Привет мир снова", words)])
+        self.assertEqual([(p["start_ms"], p["end_ms"]) for p in phrases], [(100, 700), (3000, 3400)])
+        self.assertEqual(report, {"measured_words": 3, "estimated_words": 0})
+
+    def test_portrait_landscape_and_unspaced_text_are_bounded(self):
+        for size in ((1080, 1920), (1920, 1080), (320, 180)):
+            for text in ("религиозного культа именно ссылка на это позволяет иногда их иметь при себе легально " * 3,
+                         "这是没有空格的字幕应该分成简短的短语", "оченьдлинноенеразрывноеслово" * 6):
+                phrases, report = cap.make_phrases([segment(text)], *size)
+                self.assertGreater(report["estimated_words"], 0)
+                self.assertEqual("".join(cap.letters(p["text"]) for p in phrases), cap.letters(text))
+                for phrase in phrases:
+                    lines = cap.plain_text(phrase).splitlines()
+                    self.assertLessEqual(len(lines), 2)
+                    self.assertLessEqual(len(phrase["words"]), cap.MAX_WORDS)
+                    self.assertTrue(all(cap.advance(line) * cap.font_size(*size) * phrase["scale"] <= size[0] * .861 for line in lines))
+
+    def test_estimate_never_crosses_capture_gap(self):
+        rows = cap.estimated_words("Один два три четыре пять шесть", [(0, 1000), (5000, 6000)])
+        self.assertTrue(all(w["end_ms"] <= 1000 or w["start_ms"] >= 5000 for w in rows))
+
+    def test_ass_highlights_current_word_and_neutralizes_override_text(self):
+        words = [word("Привет", 100, 350), word("мир", 500, 800)]
+        phrases, _ = cap.make_phrases([segment("Привет мир", words)])
+        rendered = cap.ass(phrases, 1080, 1920)
+        events = [s for s in rendered.splitlines() if s.startswith("Dialogue:")]
+        self.assertEqual(len(events), 3)
+        self.assertIn(r"{\1c&H66E4FF&}Привет {\1c&HFFFFFF&}мир", events[0])
+        self.assertNotIn("&H66E4FF&", events[1])  # actual pause: no spoken word
+        self.assertIn(r"{\1c&HFFFFFF&}Привет {\1c&H66E4FF&}мир", events[2])
+        phrases, _ = cap.make_phrases([segment(r"{\pos(0,0)} \N text")])
+        safe = cap.ass(phrases, 1080, 1920)
+        self.assertNotIn(r"\pos(", safe)
+        self.assertNotIn(r"}\N", safe)
+
+    def test_libass_pixels_move_highlight_between_words(self):
+        try:
+            ffmpeg = fm._ffmpeg()
+        except FileNotFoundError:
+            self.skipTest("FFmpeg unavailable")
+        words = [word("Hello", 0, 800), word("world", 800, 1600)]
+        phrases, _ = cap.make_phrases([segment("Hello world", words, 1600)], 360, 640)
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "subs.ass").write_text(cap.ass(phrases, 360, 640))
+            data = subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=black:s=360x640:r=2:d=2",
+                                   "-vf", "ass=subs.ass", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                                  cwd=directory, capture_output=True, check=True).stdout
+        centers = []
+        for index in (0, 2):
+            frame = data[index * 360 * 640 * 3:(index + 1) * 360 * 640 * 3]
+            yellow = [i // 3 % 360 for i in range(0, len(frame), 3)
+                      if frame[i] > 180 and frame[i + 1] > 150 and frame[i + 2] < 150]
+            self.assertGreater(len(yellow), 10)
+            centers.append(sum(yellow) / len(yellow))
+        self.assertGreater(centers[1] - centers[0], 30)
+
+
+if __name__ == "__main__":
+    unittest.main()

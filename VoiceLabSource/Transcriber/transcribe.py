@@ -79,14 +79,19 @@ from pipeline import (  # noqa: E402
 BIN = os.environ.get("VOICE_LAB_ASR_RUNTIME", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "TranscriberRuntime"))
 
 
-MODELS = os.path.join(BIN, 'models')
-DEFAULT_MODEL = 'ggml-large-v3-turbo.bin' if os.path.isfile(os.path.join(MODELS, 'ggml-large-v3-turbo.bin')) else 'ggml-large-v3.bin'
-if not os.path.isfile(os.path.join(MODELS, DEFAULT_MODEL)):
-    MODELS = os.path.expanduser("~/Library/Application Support/LiveCallTranslator/Models")
-if not os.path.isfile(os.path.join(MODELS, DEFAULT_MODEL)):
-    # Existing model is reused read-only; all new results belong to VoiceLab.
-    MODELS = os.path.expanduser("~/.cache/openwhispr/whisper-models")
+def default_model_location(roots=None):
+    # Reuse existing models read-only, including turbo-only installations.
+    roots = roots or [os.path.join(BIN, 'models'),
+                      os.path.expanduser("~/Library/Application Support/LiveCallTranslator/Models"),
+                      os.path.expanduser("~/.cache/openwhispr/whisper-models")]
+    for root in roots:
+        for model in ('ggml-large-v3-turbo.bin', 'ggml-large-v3.bin'):
+            if os.path.isfile(os.path.join(root, model)):
+                return root, model
+    return roots[0], 'ggml-large-v3-turbo.bin'
 
+
+MODELS, DEFAULT_MODEL = default_model_location()
 
 WHISPER = f"{BIN}/whisper-server-darwin-arm64"
 
@@ -185,6 +190,8 @@ class WhisperServer:
         path = os.path.join(MODELS, model)
         if not os.path.exists(path):
             die("Нет модели распознавания. Выбери локальную GGML-модель в настройках обработки Metaxy.")
+        if not os.path.isfile(WHISPER):
+            die("Локальный Whisper недоступен. Подключи многоязычное распознавание в «Модели и подключения».")
         # Порт берём у ядра, а не из константы: фиксированный номер рано или
         # поздно совпадает с чужим сервисом, и запрос молча уходит не туда —
         # на 8791 уже сидел чужой node и отвечал 404.
@@ -245,7 +252,7 @@ class WhisperServer:
                 time.sleep(1)
         die("whisper-server не поднялся")
 
-    def transcribe(self, wav, language, prompt, timeout=7200):
+    def transcribe(self, wav, language, prompt, timeout=7200, caption_alignment=False):
         boundary = "----owmt"
         parts = []
 
@@ -258,14 +265,20 @@ class WhisperServer:
         field("temperature", "0.0")
         field("response_format", "verbose_json")
         field("language", language)
+        if caption_alignment:
+            # whisper.cpp VAD can remap segment times without remapping token
+            # times. Keep the original audio clock for word-synced file captions.
+            field("vad", "false")
+            field("token_timestamps", "true")
         if prompt:
             field("prompt", prompt)
         head = (
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
             f"filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
         ).encode()
-        body = b"".join(parts) + head + open(wav, "rb").read() + \
-            f"\r\n--{boundary}--\r\n".encode()
+        with open(wav, "rb") as audio:
+            body = b"".join(parts) + head + audio.read() + \
+                f"\r\n--{boundary}--\r\n".encode()
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/inference", data=body,
             headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},

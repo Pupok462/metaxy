@@ -139,19 +139,24 @@ enum NativeUISmoke {
                 try await navigate("Подключения", to: .models)
                 try await navigate("Диктовка", to: ModelTask.dictation.page)
                 try await press("Whisper · локально", panel: panel)
-                try await press("Применить", panel: panel)
-                guard await waitUntil({ (try? ModelConnectionsStore.sttConfiguration(for: .dictation, defaults: defaults).adapter) == .whisperCLI }) else {
-                    throw CallError("Назначение модели диктовки не сохранилось.")
+                guard await waitUntil({ pages.page == ModelTask.dictation.page
+                    && (try? ModelConnectionsStore.sttConfiguration(for: .dictation, defaults: defaults).adapter) == .whisperCLI }) else {
+                    throw CallError("Выбор модели диктовки не сохранился на текущем экране.")
                 }
-                report.checks.append("task: dictation assignment applied")
-                try await navigate("Диктовка", to: ModelTask.dictation.page)
-                try await press("Apple · на устройстве", panel: panel)
+                report.checks.append("task: dictation assignment saved directly on the picker")
                 try await navigate("Назад", to: .models)
                 guard try ModelConnectionsStore.sttConfiguration(for: .dictation, defaults: defaults).adapter == .whisperCLI else {
-                    throw CallError("Отмена выбора изменила назначение диктовки.")
+                    throw CallError("После выхода с экрана назначение диктовки потерялось.")
                 }
-                report.checks.append("task: cancelled assignment preserved")
                 try await navigate("Диктовка", to: ModelTask.dictation.page)
+                try await press("Не назначено", panel: panel)
+                guard await waitUntil({
+                    guard let document = try? ModelConnectionsStore.read(defaults: defaults) else { return false }
+                    return document.bindings["dictation"] == nil
+                }) else {
+                    throw CallError("Отключение модели диктовки не сохранилось.")
+                }
+                report.checks.append("task: dictation can be unassigned directly")
                 try await navigate("Подключить новую", to: .connectionFlow(.types(.dictation)))
                 try await navigate(ModelConnectionKind.local.title, to: .connectionFlow(.kind(.local, .dictation)))
                 let beforeCreation = try ModelConnectionsStore.read(defaults: defaults)
@@ -165,7 +170,11 @@ enum NativeUISmoke {
                     throw CallError("Новое подключение не сохранено и не выбрано одной операцией.")
                 }
                 report.checks.append("wizard: save-and-select persists connection and returns to task")
-                try await press("Изменить подключение Apple · на устройстве", panel: panel)
+                try await press("Изменить подключение Whisper · локально", panel: panel)
+                guard await waitUntil({
+                    if case .connectionFlow(.editor(let record, nil, false)) = pages.page { return record.adapter == .whisperCLI }
+                    return false
+                }) else { throw CallError("Шестерёнка не открыла настройки Whisper.") }
                 try await press("Сохранить", panel: panel)
                 guard await waitUntil({ pages.page == ModelTask.dictation.page }),
                       try ModelConnectionsStore.read(defaults: defaults).bindings["dictation"] == assigned else {
@@ -173,14 +182,10 @@ enum NativeUISmoke {
                 }
                 report.checks.append("editor: gear saves and returns without changing assignment")
                 try await navigate("Назад", to: .models)
-                try await navigate("Добавить подключение", to: .connectionFlow(.types(nil)))
-                try await navigate(ModelConnectionKind.api.title, to: .connectionFlow(.kind(.api, nil)))
-                try await navigate("Назад", to: .connectionFlow(.types(nil)))
-                try await navigate("Программа / CLI", to: .connectionFlow(.kind(.program, nil)))
-                try await navigate("Назад", to: .connectionFlow(.types(nil)))
-                try await navigate("Назад", to: .models)
                 try await navigate("Перевод речи", to: .speechModel)
-                try await navigate("По направлениям", to: .directions)
+                try await navigate("Подключить новую", to: .connectionFlow(.kind(.cloud, .speech)))
+                try await navigate("Soniox", to: .connectionFlow(.provider(.key(.soniox, nil), .speech)))
+                try await navigate("Назад", to: .connectionFlow(.kind(.cloud, .speech)))
                 try await navigate("Назад", to: .speechModel)
                 try await navigate("Назад", to: .models)
                 try await navigate("Субтитры звонка", to: .captionSource)

@@ -11,6 +11,19 @@ import SwiftUI
     var dropFiles: (([URL]) -> Bool)? { didSet { registerForDraggedTypes(dropFiles == nil ? [] : [.fileURL]) } }
     /// A Finder drag over the orb: screen location (nil once it leaves, ends or drops) and whether the file fits.
     var dropHover: ((_ location: CGPoint?, _ accepted: Bool) -> Void)?
+    var acceptsDropAt: ((CGPoint) -> Bool)?
+    var fileDragActive: () -> Bool = { false }
+
+    // SwiftUI's decorative glass has hit testing disabled. During a file drag
+    // the registered AppKit destination owns the bead, including its neck.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if fileDragActive(), let window {
+            let location = superview?.convert(point, to: nil) ?? point
+            if acceptsDropAt?(window.convertPoint(toScreen: location)) == true { return self }
+        }
+        return super.hitTest(point)
+    }
+
     private var grab: CGPoint?
     private var down: NSEvent?
     private var monitor: Any?
@@ -57,29 +70,41 @@ import SwiftUI
 
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
-    private func droppedFiles(_ info: NSDraggingInfo) -> [URL] {
-        (info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
+    private func screenPoint(_ info: NSDraggingInfo) -> CGPoint {
+        // Edge strips forward events in the strip window's coordinates.
+        info.draggingDestinationWindow?.convertPoint(toScreen: info.draggingLocation) ?? NSEvent.mouseLocation
+    }
+
+    private func droppedFiles(_ board: NSPasteboard) -> [URL] {
+        (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
             .filter(FileDropController.accepts)
     }
-    private func hasFiles(_ info: NSDraggingInfo) -> Bool {
-        info.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-    }
+
     private func reportDrop(_ info: NSDraggingInfo) -> NSDragOperation {
-        guard dropFiles != nil, hasFiles(info) else { dropHover?(nil, false); return [] }
-        let accepted = !droppedFiles(info).isEmpty
-        // The edge strips forward their drags here, so their window's
-        // draggingLocation is not in this window's space; the cursor is.
-        let screen = NSEvent.mouseLocation
+        let board = info.draggingPasteboard
+        guard dropFiles != nil, board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) else {
+            dropHover?(nil, false)
+            return []
+        }
+        let screen = screenPoint(info)
+        let accepted = !droppedFiles(board).isEmpty
         dropHover?(screen, accepted)
-        return accepted ? .copy : []
+        return accepted && acceptsDropAt?(screen) == true ? .copy : []
     }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { reportDrop(sender) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { reportDrop(sender) }
     override func draggingExited(_ sender: NSDraggingInfo?) { dropHover?(nil, false) }
     override func draggingEnded(_ sender: NSDraggingInfo) { dropHover?(nil, false) }
+
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        dropHover?(nil, false)
-        let files = droppedFiles(sender)
+        receiveFiles(sender.draggingPasteboard, at: screenPoint(sender))
+    }
+
+    func receiveFiles(_ board: NSPasteboard, at screen: CGPoint) -> Bool {
+        defer { dropHover?(nil, false) }
+        guard acceptsDropAt?(screen) == true else { return false }
+        let files = droppedFiles(board)
         return !files.isEmpty && dropFiles?(files) == true
     }
 

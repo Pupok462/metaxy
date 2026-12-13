@@ -35,7 +35,8 @@ enum PreferencesPage: Hashable {
     case connectionFlow(ModelSettingsPage)
     case diagnosticReadiness
     case home, models, speechModel, captionSource, directions, shortcuts, devices, records, meetings, coaching
-    case recordingRetention, voiceFile, videoFile, fileSource, fileTarget, fileVoice, fileSubtitles, fileAdvanced
+    case recordingRetention, voiceFile, videoFile, fileTarget, fileVoice, fileSubtitles
+    case videoProcessing(FileJobPreset)
     case meetingApplication, myLanguage, peerLanguage, appLanguage
     case meetingTranscription, meetingLLM, meetingModel, meetingConnection, meetingAdvanced, modelConnections
     var localizedTitle: String {
@@ -61,10 +62,9 @@ enum PreferencesPage: Hashable {
         case .voiceFile: return "Голосовое сообщение"
         case .videoFile: return "Видео"
         case .fileTarget: return "Перевести на"
-        case .fileSource: return "Язык файла"
         case .fileVoice: return "Голоса"
-        case .fileSubtitles: return "Субтитры"
-        case .fileAdvanced: return "Дополнительно"
+        case .fileSubtitles: return "Язык субтитров"
+        case .videoProcessing(let preset): return preset.title
         case .meetingTranscription: return "Язык и участники встречи"
         case .meetingLLM: return "Обработка текста"
         case .meetingModel: return "Модель"
@@ -178,34 +178,24 @@ private final class RecordingSettingsConsent: ObservableObject {
 
 struct CallReadinessRefreshButton: View {
     @ObservedObject var vm: Interpreter
-    var showHint: ((String?) -> Void)? = nil
-    @State private var hintTask: Task<Void, Never>?
-    private var caption: String { L10n.text("Повторно проверить готовность к звонку") }
-
-    private func hover(_ hovered: Bool) {
-        hintTask?.cancel(); hintTask = nil
-        guard hovered else { showHint?(nil); return }
-        hintTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(OrbSurface.hintDwell))
-            guard !Task.isCancelled else { return }
-            showHint?(caption)
-        }
-    }
-    private var button: some View {
-        Button { hover(false); vm.refresh(); vm.objectWillChange.send() } label: {
-            Image(systemName: "arrow.clockwise")
-                .frame(width: 26, height: 28).contentShape(Rectangle())
-        }
-        .buttonStyle(StudioGlassPressStyle())
-        .accessibilityLabel(caption)
-        .accessibilityIdentifier("settings.readiness.refresh")
-        .onDisappear { hover(false) }
-        .uiSmokeTarget("Повторно проверить готовность к звонку")
-    }
+    var showHint: ((String?, CGRect?) -> Void)? = nil
     var body: some View {
-        // The ordinary settings window has no attached glass face.
-        if showHint == nil { button.help(caption) }
-        else { button.background(OrbAttachedHintHover(changed: hover)) }
+        SettingsHeaderAction(symbol: "arrow.clockwise", caption: "Повторно проверить готовность к звонку",
+                             identifier: "settings.readiness.refresh", showHint: showHint) {
+            vm.refresh(); vm.objectWillChange.send()
+        }
+    }
+}
+
+struct AddModelConnectionButton: View {
+    let task: ModelTask
+    @ObservedObject var pages: PreferencesNavigation
+    var showHint: ((String?, CGRect?) -> Void)? = nil
+    var body: some View {
+        SettingsHeaderAction(symbol: "plus", caption: "Подключить новую",
+                             identifier: "connections.add", showHint: showHint) {
+            pages.open(task.connectionPage)
+        }
     }
 }
 
@@ -385,12 +375,11 @@ struct ContentView:View {
         case .records: records
         case .recordingRetention: MeetingRecordingRetentionControls(settings: vm.meetingProcessing, back: pages.back)
         case .voiceFile: VoiceFileControls(controller: .shared, hq: vm.transcriptHQ, vm: vm, settings: vm.meetingProcessing, open: pages.open)
-        case .videoFile: VideoFileControls(controller: .shared, hq: vm.transcriptHQ, vm: vm, settings: vm.meetingProcessing, open: pages.open)
+        case .videoFile: VideoFileControls(controller: .shared, open: pages.open)
+        case .videoProcessing(let preset): VideoProcessingControls(preset: preset, controller: .shared, hq: vm.transcriptHQ, vm: vm, settings: vm.meetingProcessing, open: pages.open)
         case .fileTarget: FileTargetChoices(controller: .shared, back: pages.back)
-        case .fileSource: FileSourceChoices(controller: .shared, back: pages.back)
         case .fileVoice: FileVoiceChoices(controller: .shared, back: pages.back)
         case .fileSubtitles: FileSubtitleChoices(controller: .shared, back: pages.back)
-        case .fileAdvanced: FileAdvancedControls(controller: .shared)
         case .meetingTranscription: MeetingTranscriptionControls(settings: vm.meetingProcessing)
         case .meetingLLM: ProviderCenterControls(vm: vm, pages: pages, screen: .task(.text))
         case .meetingModel: MeetingModelControls(settings: vm.meetingProcessing)
@@ -413,6 +402,9 @@ struct ContentView:View {
                 if !embedded { Button(action: showMiniPanel) { Image(systemName: "circle.circle").frame(width: 34, height: 34).studioGlass(17, interactive: true) }
                     .buttonStyle(StudioGlassPressStyle()).accessibilityLabel(L10n.text("Показать мини-панель")).help(L10n.text("Показать мини-панель")) }
                 if pages.page == .diagnosticReadiness { CallReadinessRefreshButton(vm: vm) }
+                if let task = ModelTask.displayed(on: pages.page) {
+                    AddModelConnectionButton(task: task, pages: pages).disabled(vm.firstLaunchSetupActive)
+                }
             }.padding(.horizontal, 24).padding(.top, 27).padding(.bottom, 16)
             }
             ScrollView {
@@ -637,6 +629,12 @@ struct ContentView:View {
             RunLoop.main.run()
             return
         }
+        if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--file-pages-ui-smoke" {
+            let directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+            Task { @MainActor in exit(await FilePagesUISmoke.run(directory: directory)) }
+            if NativeUISmoke.hasWindowServer { NSApplication.shared.run() } else { RunLoop.main.run() }
+            return
+        }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--meeting-model-catalog-smoke" {
             let directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
             Task { @MainActor in exit(await MeetingLLMConnectionTests.catalogSmoke(directory: directory)) }
@@ -652,6 +650,12 @@ struct ContentView:View {
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--v2-orb-voice-smoke" {
             let directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
             Task { @MainActor in exit(await OrbV2UISmoke.run(directory: directory, voiceIntegration: true)) }
+            if NativeUISmoke.hasWindowServer { NSApplication.shared.run() } else { RunLoop.main.run() }
+            return
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--v2-orb-glass-smoke" {
+            let directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+            Task { @MainActor in exit(await OrbStabilityUISmoke.glassAppearance(directory: directory)) }
             if NativeUISmoke.hasWindowServer { NSApplication.shared.run() } else { RunLoop.main.run() }
             return
         }
@@ -695,7 +699,8 @@ struct ContentView:View {
         if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--v2-orb-ax",
            let pid = Int32(CommandLine.arguments[2]) {
             exit(OrbV2UISmoke.inspectAccessibility(pid: pid,
-                pressLabel: CommandLine.arguments.count == 4 ? CommandLine.arguments[3] : nil))
+                pressLabel: CommandLine.arguments.count >= 4 ? CommandLine.arguments[3] : nil,
+                pressLast: CommandLine.arguments.count == 5 && CommandLine.arguments[4] == "last"))
         }
         if CommandLine.arguments.contains("--v2-orb-smoke") || CommandLine.arguments.contains("--v2-orb-hud-smoke") || CommandLine.arguments.contains("--v2-orb-wheel-smoke") || CommandLine.arguments.contains("--v2-orb-settings-smoke") || CommandLine.arguments.contains("--v2-orb-hover-smoke") {
             guard CommandLine.arguments.count == 3, ["--v2-orb-smoke", "--v2-orb-hud-smoke", "--v2-orb-wheel-smoke", "--v2-orb-settings-smoke", "--v2-orb-hover-smoke"].contains(CommandLine.arguments[1]) else {

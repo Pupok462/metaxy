@@ -2,7 +2,87 @@ import SwiftUI
 
 /// Offline geometry and physics checks for the soft dock and the soft drop.
 enum OrbJellyTests {
+    @MainActor static func nativeFileDrop() {
+        let check = SelfTests.assert
+        let bounds = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        let window = NSWindow(contentRect: CGRect(x: 100, y: 120, width: 300, height: 220),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = OrbGroupDragHost(rootView: Color.clear)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        // A native drag over passive glass must reach the registered host
+        // even when no underlying SwiftUI button covers the release point.
+        let hub = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        var placement = RadialMenuLayout.place(at: hub, screen: bounds, captions: nil)
+        placement.captionScreen = bounds
+        let bead = CGPoint(x: hub.x + 56, y: hub.y + 6)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let audio = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/drop-on.wav")
+        board.writeObjects([audio as NSURL])
+        var received: [URL] = []
+        host.dropFiles = { received += $0; return true }
+        host.fileDragActive = { true }
+        host.acceptsDropAt = { OrbFileTarget(pointer: $0, placement: placement, radial: false, edge: nil).accepts }
+        let basePoint = window.convertPoint(fromScreen: bead)
+        let hit = host.hitTest(host.superview?.convert(basePoint, from: nil) ?? basePoint)
+        check(hit === host && host.receiveFiles(board, at: bead) && received.map(\.path) == [audio.path],
+                  "native host receives one audio file on the projected bead outside the hub")
+        check(!host.receiveFiles(board, at: CGPoint(x: hub.x + 120, y: hub.y)) && received.map(\.path) == [audio.path],
+                  "native host rejects the desktop beyond the bead")
+    }
+
+    static func fileDrag() {
+        let check = SelfTests.assert
+        let screen = CGRect(x: -20, y: 7, width: 1280, height: 800)
+        for edge in [nil, OrbEdge.left, OrbEdge.right] {
+            for radial in [false, true] {
+                let hub = CGPoint(x: edge?.wall(in: screen) ?? screen.midX, y: screen.midY)
+                var placement = RadialMenuLayout.place(at: hub, screen: screen, captions: nil, edge: edge)
+                placement.captionScreen = screen
+                let radius = radial ? placement.radius : StickyOrbGeometry.orbRadius
+                let origin = placement.visibleHub(radial: radial)
+                let sign = edge?.inward ?? 1
+                let pointer = CGPoint(x: origin.x + sign * (radius + 22), y: origin.y)
+                var motion = OrbFileMotion()
+                let target = OrbFileTarget(pointer: pointer, placement: placement, radial: radial, edge: edge)
+                motion.target = target
+                for _ in 0..<90 { _ = motion.step(1 / 60, reduced: false) }
+                check(target.accepts && motion.amount == 1 && motion.sweep == 1, "file drag: full capture and single shimmer")
+                let rect = CGRect(x: -radius, y: -radius, width: radius * 2, height: radius * 2)
+                let dock = radial ? nil : edge.map { OrbEdgePose(side: $0) }
+                let path = motion.contour(orb: rect, edge: dock, peek: 1)
+                let connected = (1...Int(radius + 22)).allSatisfy { path.contains(CGPoint(x: sign * CGFloat($0), y: 0)) }
+                check(connected, "file drag: one connected lens from hub to drop")
+                let tip = motion.tip(at: .zero, radius: radius, docked: dock != nil)
+                let outer = CGPoint(x: tip.x + sign * 16, y: tip.y)
+                check(abs(outer.x) > radius && path.contains(outer) &&
+                      motion.contains(outer, radius: radius, dock: dock?.side, peek: 1),
+                      "file drag: outer bead belongs to the rendered drop destination")
+                let release = CGPoint(x: origin.x + outer.x, y: origin.y - outer.y)
+                let drop = OrbFileTarget(pointer: release, placement: placement, radial: radial,
+                                         edge: edge, motion: motion, peek: 1)
+                check(drop.accepts, "file drag: release inside bead outside original button")
+                let cursor = CGPoint(x: origin.x + tip.x + sign * 24, y: origin.y - tip.y)
+                check(OrbFileTarget(pointer: cursor, placement: placement, radial: radial, edge: edge,
+                                    motion: motion, peek: 1).accepts,
+                      "file drag: Finder cursor can lead a preview overlapping the bead")
+                let far = CGPoint(x: origin.x + sign * 230, y: origin.y)
+                let pass = OrbFileTarget(pointer: far, placement: placement, radial: radial, edge: edge)
+                motion.target = pass
+                _ = motion.step(0, reduced: true)
+                check(!pass.accepts && motion.ready == 1 && motion.amount == 0, "file drag: passing by only shows the glyph")
+                motion.target = nil
+                for _ in 0..<90 { _ = motion.step(1 / 60, reduced: false) }
+                check(motion.ready == 0 && motion.sweep == 0, "file drag: cancel returns to rest")
+            }
+        }
+    }
+
     static func run() {
+        fileDrag()
         let check = SelfTests.assert
         func settle(_ body: inout OrbJellyBody, frames: Int = 240, each: (OrbJellyBody) -> Void = { _ in }) {
             for _ in 0..<frames { body.step(1 / 60); each(body) }

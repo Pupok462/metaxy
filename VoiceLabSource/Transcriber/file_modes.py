@@ -12,8 +12,8 @@ transcript chain this module derives, in order and only when selected:
   to the original timing and mixed over the ducked original sound.
 
 Everything is written to `Материалы/`. The imported original and the
-transcript are never modified. Timing of long segments is estimated from the
-voiced spans of the original track; it is not word-level alignment.
+transcript are never modified. Captions use measured word timestamps when
+available, with an explicitly reported speech-span estimate as fallback.
 """
 from __future__ import annotations
 
@@ -30,6 +30,8 @@ import tempfile
 import urllib.request
 import uuid
 import wave
+
+import captioning
 
 JOB_FILE = "file-job.json"
 WORK = "file-modes"
@@ -125,6 +127,7 @@ def load_segments(folder):
             continue
         segments.append({"id": s["id"], "start_ms": float(s["start_ms"]), "end_ms": float(s["end_ms"]),
                          "speaker_id": s.get("speaker_id", "speaker"), "text": text,
+                         "words": s.get("words", []),
                          "spans": [(float(t["start_ms"]), float(t["end_ms"])) for t in s.get("timing_spans", [])
                                    if isinstance(t, dict) and "start_ms" in t and "end_ms" in t]})
     segments.sort(key=lambda s: s["start_ms"])
@@ -143,6 +146,7 @@ def join_sentences(segments, gap_ms=1500):
             previous["text"] += " " + segment["text"]
             previous["end_ms"] = max(previous["end_ms"], segment["end_ms"])
             previous["spans"] = previous["spans"] + segment["spans"]
+            previous["words"] = previous.get("words", []) + segment.get("words", [])
         else:
             joined.append(segment)
     return joined
@@ -205,10 +209,15 @@ def make_cues(segments):
             end = max(group["end_ms"], group["start_ms"] + 700)
             cues.append({"id": f'{segment["id"]}.{index}', "segment_id": segment["id"],
                          "speaker_id": segment["speaker_id"], "start_ms": round(group["start_ms"]),
-                         "end_ms": round(end), "text": group["text"]})
+                         "end_ms": round(end), "text": group["text"],
+                         "spans": [(max(a, group["start_ms"]), min(b, group["end_ms"]))
+                                   for a, b in segment["spans"] if a < group["end_ms"] and b > group["start_ms"]]})
     cues.sort(key=lambda c: c["start_ms"])
     for current, following in zip(cues, cues[1:]):
         current["end_ms"] = max(current["start_ms"] + 300, min(current["end_ms"], following["start_ms"]))
+    for cue in cues:
+        cue["spans"] = [(max(a, cue["start_ms"]), min(b, cue["end_ms"])) for a, b in cue["spans"]
+                        if a < cue["end_ms"] and b > cue["start_ms"]]
     return cues
 
 
@@ -446,7 +455,8 @@ def place(cues, clips, total_ms):
             track.extend(bytes(2 * (begin + len(clip) - len(track))))
         track[begin:begin + len(clip)] = clip
         cursor = begin + len(clip)
-        report.append({"id": cue["id"], "speedup": round(factor, 3), "late_ms": round(begin * 1000 / RATE - cue["start_ms"])})
+        report.append({"id": cue["id"], "speedup": round(factor, 3), "late_ms": round(begin * 1000 / RATE - cue["start_ms"]),
+                       "start_ms": begin * 1000 / RATE, "end_ms": cursor * 1000 / RATE})
     return track, report
 
 
@@ -581,6 +591,17 @@ def has_video(path):
     return any("Video:" in line and "attached pic" not in line for line in probe.stderr.splitlines())
 
 
+def video_size(path):
+    """Displayed frame size, after FFmpeg's autorotation and sample-aspect ratio."""
+    probe = subprocess.run([_ffmpeg(), "-hide_banner", "-nostdin", "-i", str(path), "-map", "0:v:0",
+                            "-frames:v", "1", "-vf", "scale=iw*sar:ih,setsar=1,showinfo", "-an", "-f", "null", "-"],
+                           capture_output=True, text=True, timeout=60)
+    match = re.search(r"\[Parsed_showinfo[^\n]*\bn:\s*0\b[^\n]*\bs:(\d+)x(\d+)", probe.stderr)
+    if probe.returncode or not match:
+        raise FileModeError("Не удалось определить размер видеокадра для субтитров.")
+    return tuple(map(int, match.groups()))
+
+
 def _encode(copy_args, encode_args):
     """Stream copy first; re-encode with the hardware H.264 encoder if the container refuses."""
     if subprocess.run(copy_args, capture_output=True).returncode == 0:
@@ -593,8 +614,9 @@ def mux_subtitles(original, subtitle, target, language, burn):
     if burn:
         # libass takes the path inside a filter argument: use a plain name in cwd.
         with tempfile.TemporaryDirectory() as temp:
-            shutil.copy(subtitle, Path(temp) / "subs.srt")
-            style = "subtitles=subs.srt:force_style='FontSize=22,Outline=1,Shadow=0,MarginV=28'"
+            extension = Path(subtitle).suffix
+            shutil.copy(subtitle, Path(temp) / ("subs" + extension))
+            style = "scale=iw*sar:ih,setsar=1,ass=subs.ass" if extension == ".ass" else "subtitles=subs.srt"
             first =subprocess.run([ff, "-nostdin", "-y", "-v", "error", "-i", str(original), "-vf", style,
                                     "-c:v", "h264_videotoolbox", "-b:v", "6M", "-c:a", "aac", "-b:a", "192k", str(target)],
                                    capture_output=True, cwd=temp, timeout=7200)
@@ -631,6 +653,56 @@ def _iso639_2(code):
 
 # --------------------------------------------------------------------- run
 
+def caption_segments(cues, texts, timing=None):
+    placed = {t["id"]: t for t in timing or []}
+    return [dict(c, text=texts[c["id"]], words=[],
+                 spans=[] if timing else c.get("spans", []),
+                 start_ms=placed.get(c["id"], c)["start_ms"], end_ms=placed.get(c["id"], c)["end_ms"])
+            for c in cues if not timing or c["id"] in placed]
+
+
+def align_dub(segments, audio, language, work, aligner):
+    """Recognize the isolated, already placed dub, never the original/mixed audio.
+
+    Reuses the selected STT adapter and its consent; no second model stack.
+    Exact spelling agreement is required before timestamps highlight a word.
+    """
+    if aligner is None:
+        return "unavailable"
+    try:
+        response, _ = aligner(audio, {"id": "file-dub", "language": language, "mixed": True,
+                                      "caption_alignment": True}, Path(work))
+        words = [{"text": w.get("text", w.get("word", "")), "start_ms": w["start"] * 1000, "end_ms": w["end"] * 1000}
+                 for row in response.get("segments", []) for w in row.get("words", [])]
+        for segment in segments:
+            evidence = [dict(w, start_ms=max(segment["start_ms"], w["start_ms"]), end_ms=min(segment["end_ms"], w["end_ms"]))
+                        for w in words if segment["start_ms"] - 50 <= w["start_ms"] < w["end_ms"] <= segment["end_ms"] + 50]
+            matched = captioning.match_words(segment["text"], evidence, segment["start_ms"], segment["end_ms"])
+            if matched:
+                segment["words"] = matched
+        return "complete" if all(s.get("words") for s in segments) else "partial"
+    except Exception:
+        return "unavailable"  # Subtitles still use actual clip boundaries.
+
+
+def write_captions(materials, segments, language, size, burn, produced):
+    phrases, counts = captioning.make_phrases(segments, *size)
+    texts = {p["id"]: captioning.plain_text(p) for p in phrases}
+    for extension, render in (("srt", srt), ("vtt", vtt)):
+        name = f"Субтитры.{language}.{extension}"
+        _write(materials / name, render(phrases, texts))
+        if name not in produced:
+            produced.append(name)
+    extension = "srt"
+    if burn:
+        extension = "ass"
+        name = f"Субтитры.{language}.ass"
+        _write(materials / name, captioning.ass(phrases, *size))
+        if name not in produced:
+            produced.append(name)
+    return materials / f"Субтитры.{language}.{extension}", dict(counts, phrases=len(phrases), renderer=captioning.VERSION)
+
+
 def _write(path, data):
     path = Path(path)
     temp = path.with_name("." + path.name + "." + uuid.uuid4().hex)
@@ -647,8 +719,25 @@ def _move(source, target):
     os.replace(source, target)
 
 
+def _publish_media(source, target):
+    """Keep each export at its own path: open players retain the old document."""
+    os.chmod(source, 0o600)
+    candidate, revision = target, 1
+    while True:
+        try:
+            # Work and materials share a recording volume. Linking publishes a
+            # complete file atomically without replacing an existing export.
+            os.link(source, candidate)
+            break
+        except FileExistsError:
+            revision += 1
+            candidate = target.with_name(f"{target.stem} ({revision}){target.suffix}")
+    source.unlink()
+    return candidate.name
+
+
 def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, credentials=None,
-        translate=translate_cues, synthesizer=Synthesizer):
+        translate=translate_cues, synthesizer=Synthesizer, aligner=None):
     """Run the job in `folder`. Returns produced file names, or None when there is no job."""
     folder = Path(folder)
     job = read_job(folder)
@@ -663,6 +752,7 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
     if original is not None and (original.is_symlink() or not original.is_file()):
         original = None
     video = bool(original and has_video(original))
+    size = video_size(original) if video else (1080, 1920)
     materials = folder / "Материалы"
     materials.mkdir(exist_ok=True, mode=0o700)
     work_root = folder / "processors" / WORK
@@ -670,7 +760,6 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
     stem = re.sub(r"[/:]", "-", Path(original_info.get("name") or "запись").stem)[:80]
     target = job["target_language"]
     cues = make_cues(segments)
-    source_texts = {c["id"]: c["text"] for c in cues}
     produced, report = [], {"schema_version": 1, "session_id": transcript["session_id"], "job": job,
                             "cues": len(cues), "video": video}
     emit("file:cues", 0.0)
@@ -702,12 +791,12 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
     if "subtitles" in job["modes"]:
         wanted = {"source": ["source"], "target": ["target"], "both": ["source", "target"]}[job["subtitles"]["language"]]
         language_of = {"source": manifest.get("incoming_language") or "orig", "target": target}
+        report["captions"] = {}
+        subtitle_paths = {}
         for which in wanted:
-            texts = source_texts if which == "source" else translated
-            for extension, render in (("srt", srt), ("vtt", vtt)):
-                name = f"Субтитры.{language_of[which]}.{extension}"
-                _write(materials / name, render(cues, texts))
-                produced.append(name)
+            caption_rows = segments if which == "source" else caption_segments(cues, translated)
+            subtitle_paths[which], report["captions"][which] = write_captions(
+                materials, caption_rows, language_of[which], size, job["subtitles"]["burn"], produced)
         if video and "dub" not in job["modes"]:
             # With "dub" the subtitles ride inside the dubbed video instead of a second mp4.
             emit("file:subtitles", 0.5)
@@ -715,9 +804,9 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
             name = f"{stem} · субтитры {language_of[which]}.mp4"
             with tempfile.TemporaryDirectory(dir=work_root) as temp:
                 out = Path(temp) / "out.mp4"
-                mux_subtitles(original, materials / f"Субтитры.{language_of[which]}.srt", out,
+                mux_subtitles(original, subtitle_paths[which], out,
                               language_of[which], job["subtitles"]["burn"])
-                _move(out, materials / name)
+                name = _publish_media(out, materials / name)
             produced.append(name)
         emit("file:subtitles", 1.0)
 
@@ -743,23 +832,21 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
             subtitles_state = None
             if video:
                 emit("file:dub", 0.9)
-                subtitles_state = "missing"
                 try:
-                    for extension, render in (("srt", srt), ("vtt", vtt)):
-                        sub_name = f"Субтитры.{target}.{extension}"
-                        _write(materials / sub_name, render(cues, translated))
-                        if sub_name not in produced:
-                            produced.append(sub_name)
                     final = Path(work) / "final.mp4"
                     burn = bool(job["subtitles"]["burn"])
-                    mux_subtitles(out, materials / f"Субтитры.{target}.srt", final, target, burn)
+                    dub_segments = caption_segments(cues, translated, timing)
+                    alignment_state = align_dub(dub_segments, dub, target, work, aligner)
+                    subtitle_path, caption_report = write_captions(materials, dub_segments, target, size, burn, produced)
+                    report.setdefault("captions", {})["dub"] = dict(caption_report, alignment=alignment_state)
+                    mux_subtitles(out, subtitle_path, final, target, burn)
                     if not final.is_file() or final.stat().st_size == 0:
                         raise FileModeError("Субтитры не добавились в видео.")
                     out = final
                     subtitles_state = "burned" if burn else "track"
-                except Exception:
-                    subtitles_state = "missing"  # keep the dubbed video without subtitles
-            _move(out, materials / name)
+                except Exception as exc:
+                    raise FileModeError("Субтитры не добавились в видео. Повтори обработку.") from exc
+            name = _publish_media(out, materials / name)
             produced.append(name)
             voice_only = f"Только голос.{target}.wav"
             _move(dub, materials / voice_only)

@@ -1,10 +1,10 @@
 <p align="center"><img src="docs/assets/Orbit.png" width="104" alt="Metaxy" /></p>
 
 <h1 align="center">Metaxy</h1>
-<p align="center"><strong>Understand each other.</strong><br />Live voice translation and captions for conversations on your Mac.</p>
+<p align="center"><strong>Live translation, meeting transcripts and video dubbing in one Mac app</strong></p>
 <p align="center">English · <a href="README.ru.md">Русский</a> · <a href="docs/getting-started.md">Get started</a> · <a href="docs/privacy.md">Privacy</a></p>
 
-Metaxy translates the other person's speech into your headphones or captions, and can send your translated voice into a call. A small floating control, **Orbiz**, keeps the conversation within reach. You can also drop an audio or video file onto it to transcribe, translate, subtitle or dub it.
+**Metaxy** translates incoming speech into your headphones or captions and sends your translated voice through a virtual microphone. After the meeting, revisit a specific remark or check what everyone agreed to. Already have a recording? Drop it on **Orbiz** for a transcript, subtitles or a dubbed video.
 
 https://github.com/user-attachments/assets/57d8d23f-d60d-4083-8357-3ab51f84652a
 
@@ -41,7 +41,9 @@ macOS asks for an administrator password and permissions. Restart after installi
 
 Orbiz floats above your work or docks at the screen edge. Choose what you hear and what the other person receives, then start a session with your languages and provider.
 
-<p align="center"><img src="docs/assets/metaxy-orbiz-en.gif" width="640" alt="Guided tour on white: five Orbiz controls at the left edge, then collapse, drag to the center and reopen" /></p>
+<p align="center"><img src="docs/assets/metaxy-orbiz-en.gif" width="640" alt="Guided tour: a pointer visits all five Orbiz controls, with native animations and English action hints" /></p>
+
+Between calls, use dictation to turn a spoken thought into text on your clipboard.
 
 ### Read along in both directions
 
@@ -49,11 +51,29 @@ Live captions keep the latest phrases in view, with separate incoming and outgoi
 
 <p align="center"><img src="docs/assets/metaxy-captions-en.png" width="640" alt="Floating native captions with English sample text" /></p>
 
+### Turn a meeting into a transcript and a recap
+
+With everyone’s consent, enable recording and post-call processing. Metaxy keeps the original recording on your Mac. Set the language and participant count yourself or leave both on automatic.
+
+- **Who said what.** Follow the transcript by timestamp. Connect a speaker separation model to distinguish voices.
+- **What you agreed on.** A configured language model can summarize decisions, open questions and next steps with references to the conversation.
+- **How you said it.** When your own track is available, review a phrase you used alongside a suggested alternative.
+
+Reopen saved reviews from recording settings. The built-in review prompt produces a Russian recap. Cloud processing sends the relevant data to your chosen provider.
+
+<p align="center"><img src="docs/assets/metaxy-meetings-en.png" width="430" alt="Meeting language, participant count and optional model-assisted transcript review" /></p>
+
 ### Drop a file, choose the result
 
-Drop audio or video onto Orbiz. Choose a labelled transcript, text translation, spoken translation, subtitles or multi-voice dub. Processing uses the providers and optional tools you configure; video conversion requires FFmpeg separately.
+Drop audio or video onto Orbiz. The source language is detected automatically, and every result starts with a transcript. Enable speaker separation to label individual voices.
 
-<p align="center"><img src="docs/assets/metaxy-files-en.png" width="640" alt="Video processing page with transcript, captions and multi-voice translation modes" /></p>
+- **Audio:** get a processed transcript, or enable **Text translation** and choose a target language. Translation uses the processed transcript.
+- **Video:** choose **Labelled transcript**, **Captions** or **Multi-voice translation** to open that result's settings. Select the subtitle language, or the translation language and voices for dubbing, then press **Process**.
+- **Subtitles stay in the video:** keep them as a switchable track, or enable **Burn subtitles into video** to render them into the picture. Dubbed video always includes subtitles in the translation language.
+
+Processing uses the providers and optional tools you configure. Automatic language detection needs a compatible recognizer and can be less reliable on very short clips; video conversion requires FFmpeg separately. Results are saved in the recording's output folder.
+
+<p align="center"><img src="docs/assets/metaxy-files-en.png" width="440" alt="Video result selection: labelled transcript, subtitles or multi-voice translation, each opening its own settings page" /></p>
 
 ### Bring your own API
 
@@ -61,7 +81,7 @@ Connect a supported local server or remote service. Set the endpoint and model f
 
 <p align="center"><img src="docs/assets/metaxy-api-en.png" width="640" alt="Recognition API settings with a synthetic endpoint and model name" /></p>
 
-*Captured from native app views with sample data in a separate process. The GIF is a guided tour: Orbiz starts at the left edge, shows its five controls, collapses, moves to the center and opens again. Fixture state triggers the native animations and hints; the pointer is added in editing. No live calls, private endpoints or keys are shown.*
+*Captured from native app views with sample data in a separate process. The GIF is a guided tour: fixture state triggers the existing animations and hints, and a pointer is added in editing. No live calls, private endpoints or keys are shown.*
 
 Bring your own provider accounts. Metaxy is free software; external APIs may charge separately. Audio or text goes to the provider you select. [How data is handled →](docs/privacy.md)
 

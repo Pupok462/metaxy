@@ -109,7 +109,7 @@ def build_runner(config_path=None, *, dictionary="", review_prompt="", credentia
 
 
 async def run_chain(session, *, config_path=None, dictionary="", review_prompt="", emit=lambda value: None,
-                    session_id, run_id):
+                    session_id, run_id, file_aligner=None):
     """One global progress terminal, after every automatic processor completes."""
     completed = set()
     runner = build_runner(config_path, dictionary=dictionary, review_prompt=review_prompt)
@@ -135,9 +135,13 @@ async def run_chain(session, *, config_path=None, dictionary="", review_prompt="
     def file_progress(stage, fraction):
         emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id, "stage": stage,
               "progress": min(.99, .9 + .09 * fraction), "status": "running"})
+    file_job = (Path(session) / "file-job.json").is_file()
     try:
+        if file_job and not any(result.processor_id == "clean" and result.status == "complete" for result in results):
+            raise file_modes.FileModeError("Обработка текста не завершена. Проверь подключение для обработки текста и повтори.")
         # Own thread: file_modes drives its own event loop for the translation backend.
-        produced = await asyncio.to_thread(file_modes.run, session, processor_config=config_path, emit=file_progress)
+        produced = await asyncio.to_thread(file_modes.run, session, processor_config=config_path, emit=file_progress,
+                                          aligner=file_aligner)
     except Exception as exc:  # the transcript and its materials stay published
         detail = str(exc) if isinstance(exc, file_modes.FileModeError) else "Обработка файла не выполнена (" + type(exc).__name__ + ")."
         print("Metaxy file modes failed: " + detail, file=sys.stderr, flush=True)
@@ -145,9 +149,9 @@ async def run_chain(session, *, config_path=None, dictionary="", review_prompt="
               "stage": "file-failed", "progress": .99, "status": "error", "detail": detail})
         from processor_runner import RunResult
         return list(results) + [RunResult("file-modes", run_id, "error", Path(session), {}, error={"detail": detail})]
-    if produced:
-        # A dropped file is done once its own outputs exist; the optional
-        # LLM review below may still be unconfigured.
+    if file_job or produced:
+        # Every file includes a verified cleaned transcript. An optional review
+        # does not block the file, including a transcript-only job.
         emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id,
               "stage": "file-complete", "progress": .99, "status": "running"})
     emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id,

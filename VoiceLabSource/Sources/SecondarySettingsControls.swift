@@ -64,6 +64,7 @@ struct VoiceSettingChoice: View {
     let title: String
     var symbol: String? = nil
     var badge: String? = nil
+    var detail: String? = nil
     let selected: Bool
     var translateTitle = true
     let choose: () -> Void
@@ -79,16 +80,21 @@ struct VoiceSettingChoice: View {
                 } else if let symbol {
                     Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(StudioGlassPalette.icon).frame(width: 21)
                 }
-                Text(translateTitle ? L10n.text(title) : title).lineLimit(1)
-                Spacer()
-                if selected {
-                    Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(StudioGlassPalette.selected)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(translateTitle ? L10n.text(title) : title).lineLimit(1)
+                    if let detail {
+                        Text(verbatim: detail).font(SettingsPanelStyle.detailFont).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
-            }.padding(.horizontal, 8).frame(height: SettingsPanelStyle.row)
-                .background(.white.opacity(hover.active ? 0.11 : selected ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 7))
+                Spacer(minLength: 4)
+                OrbSelectionMark(selected: selected)
+            }.padding(.horizontal, 8).frame(height: detail == nil ? SettingsPanelStyle.row : SettingsPanelStyle.stackedRow)
+                .background(Color.primary.opacity(hover.active ? 0.11 : selected ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 7))
                 .contentShape(Rectangle())
         }.font(SettingsPanelStyle.bodyFont).buttonStyle(.plain)
-            .accessibilityLabel(translateTitle ? L10n.text(title) : title).accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityLabel(translateTitle ? L10n.text(title) : title)
+            .accessibilityValue(detail ?? "")
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .onHover { hover.active = $0 }
     }
 }

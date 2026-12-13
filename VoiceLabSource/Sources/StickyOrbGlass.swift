@@ -51,6 +51,7 @@ struct StickyGlassSilhouette: Shape {
     var edgePose: OrbEdgePose? = nil
     var edgePeek: CGFloat = 0
     var jelly = CGVector.zero
+    var fileMotion = OrbFileMotion()
     var caption: CGRect = .zero
     var captionStrength: CGFloat = 1
     var drawingOffset: CGPoint = .zero
@@ -77,8 +78,9 @@ struct StickyGlassSilhouette: Shape {
     }
 
     /// Screen y points up, drawing y points down.
-    func softened(_ pose: OrbJellyPose) -> Self {
+    func softened(_ pose: OrbJellyPose, file: OrbFileMotion = .init()) -> Self {
         var result = self
+        result.fileMotion = file
         result.edgePeek = pose.peek
         result.jelly = CGVector(dx: pose.offset.dx, dy: -pose.offset.dy)
         return result
@@ -111,6 +113,9 @@ struct StickyGlassSilhouette: Shape {
             let cx = orb.midX + pose.side.inward * inset
             let cy = orb.midY + pose.lean(jelly) * inset / pose.reach(peek: edgePeek)
             contactOrb = CGRect(x:cx-r,y:cy-r,width:2*r,height:2*r)
+        }
+        if fileMotion.amount > 0 || (fileMotion.ready > 0 && edgePose == nil && orb.width <= 41) {
+            glass = fileMotion.contour(orb: orb, edge: edgePose, peek: edgePeek)
         }
         let transform = CGAffineTransform(translationX: orb.midX, y: orb.midY)
             .scaledBy(x: activityScale.width, y: activityScale.height)
@@ -375,6 +380,7 @@ struct StickyPanelInk<Content: View>: View {
     let interactive: Bool
     let retentionVisible: Bool
     var contentRevision: AnyHashable? = nil
+    var contentAlignment: Alignment = .center
     private struct Snapshot {
         let content: Content
         let identity: AnyHashable
@@ -402,7 +408,7 @@ struct StickyPanelInk<Content: View>: View {
                     .transition(animated ? StickyPreviewMotion.inkTransition : .identity)
             }
         }
-        .frame(width: max(0, viewport.width), height: max(0, viewport.height))
+        .frame(width: max(0, viewport.width), height: max(0, viewport.height), alignment: contentAlignment)
         .clipShape(RoundedRectangle(cornerRadius: max(0, radius)))
         .contentShape(Rectangle())
         // Child geometry preferences can extend beyond the clip during a
@@ -462,6 +468,7 @@ struct StickyOrbScene<MenuContent: View, SourcesContent: View>: View, Animatable
     let menuContent: MenuContent
     let sourcesContent: SourcesContent
     var menuContentRevision: AnyHashable? = nil
+    var menuContentAlignment: Alignment = .center
     var menuRadius: CGFloat = 13
     var menuInteractive = true
     var menuNeckWidth: CGFloat? = nil
@@ -586,7 +593,8 @@ struct StickyOrbScene<MenuContent: View, SourcesContent: View>: View, Animatable
             StickyPanelInk(content: menuContent, identity: menuIdentity, size: menuSize,
                            viewport: sheet.offsetBy(dx: hub.x, dy: hub.y), radius: corner,
                            animated: animated, interactive: menuInteractive && menuIdentity != nil && StickyPreviewMotion.settled(sheet, for: menuSize),
-                           retentionVisible: ink > 0, contentRevision: menuContentRevision)
+                           retentionVisible: ink > 0, contentRevision: menuContentRevision,
+                           contentAlignment: menuContentAlignment)
                 .opacity(ink)
             StickyPanelInk(content: sourcesContent, identity: sourcesIdentity, size: sourceSize,
                            viewport: sourceSheet.offsetBy(dx: hub.x, dy: hub.y), radius: 11,

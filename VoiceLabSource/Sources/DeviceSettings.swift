@@ -47,12 +47,20 @@ private final class SettingsRowHover: ObservableObject {
 }
 
 struct SettingsGlassAction: ButtonStyle {
+    var prominent = false
+    @Environment(\.isEnabled) private var enabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(SettingsPanelStyle.fieldFont)
-            .padding(.horizontal, 16).frame(minHeight: 28)
-            .background(StudioGlassPalette.icon.opacity(configuration.isPressed ? 0.20 : 0.07), in: RoundedRectangle(cornerRadius: 9))
-            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(StudioGlassPalette.icon.opacity(0.55), lineWidth: 0.8) }
+            .font(prominent ? SettingsPanelStyle.bodyFont.weight(.semibold) : SettingsPanelStyle.fieldFont)
+            .padding(.horizontal, prominent ? 12 : 16)
+            .frame(minHeight: prominent ? SettingsPanelStyle.controlRow : 28)
+            .background(StudioGlassPalette.icon.opacity(prominent ? (configuration.isPressed ? 0.25 : 0.15) : (configuration.isPressed ? 0.20 : 0.07)),
+                        in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9).strokeBorder(StudioGlassPalette.icon.opacity(prominent ? 0.20 : 0.55), lineWidth: 0.8)
+            }
+            .opacity(!enabled && prominent ? 0.55 : 1)
     }
 }
 
@@ -63,6 +71,7 @@ struct SettingsRow: View {
     var secondary = false
     var stacked = false
     var expanded = false
+    var disclosure: Bool? = nil
     var guided = false
     var translateTitle = true
     var translateValue = true
@@ -82,7 +91,8 @@ struct SettingsRow: View {
                 }.layoutPriority(1)
                 Spacer(minLength: 4)
                 if !stacked && !value.isEmpty { Text(displayValue).font(SettingsPanelStyle.detailFont).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
-                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                Image(systemName: disclosure.map { $0 ? "chevron.up" : "chevron.down" } ?? "chevron.right")
+                    .font(.caption2).foregroundStyle(.secondary)
             }.modifier(OrbPickerRow(height: stacked ? SettingsPanelStyle.stackedRow : SettingsPanelStyle.row,
                                     hovered: hover.active || expanded))
             .background(MetaxyIdentity.activeInk.opacity(guided ? 0.16 : 0),in:RoundedRectangle(cornerRadius:6))

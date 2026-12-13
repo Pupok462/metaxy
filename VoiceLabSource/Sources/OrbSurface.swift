@@ -88,6 +88,15 @@ enum OrbDrawer {
         }
     }
 
+    private var panelHintAnchor: CGRect?
+    func setPanelHint(_ text: String?, anchor: CGRect?) {
+        if let text {
+            hintOnOrb = false
+            panelHintAnchor = anchor
+            panelHintText = text
+        } else { panelHintText = nil }
+    }
+
     /// True while the caption hangs on the orb itself (a file over it) instead of the settings capsule.
     private(set) var hintOnOrb = false
 
@@ -97,7 +106,7 @@ enum OrbDrawer {
 
     /// The file-drop caption: anchored to the orb, so it works with no panel open and a closed wheel.
     func setDropHint(_ text: String?) {
-        if text != nil { hintOnOrb = true }
+        if text != nil { hintOnOrb = true; panelHintAnchor = nil }
         panelHintText = text
     }
 
@@ -119,7 +128,7 @@ enum OrbDrawer {
                                                   avoiding: avoiding + [band], parentRadius: radius) { return hint }
         }
         return OrbAttachedHint.resolve(text: L10n.text(text), parent: parent, screen: placement.captionScreen,
-            avoiding: avoiding, parentRadius: radius)
+            avoiding: avoiding, anchor: hintOnOrb ? nil : panelHintAnchor, parentRadius: radius)
     }
 
     private func orbHintParent(_ placement: OrbPlacement) -> CGRect {
@@ -327,6 +336,8 @@ enum OrbDrawer {
     }
     @Published var devicePanelHeight: CGFloat = 145
     @Published var deviceRoute: DeviceRoute?
+    private static let settingsMaximumWidth: CGFloat = 322
+    private static let settingsMaximumBodyHeight: CGFloat = 315
     @Published var settingsBodyHeight: CGFloat = 176
     private var measuredSettingsHeights: [PreferencesPage: CGFloat] = [:]
 
@@ -337,7 +348,7 @@ enum OrbDrawer {
 
     func fitSettingsPage(_ page: PreferencesPage, height: CGFloat) {
         guard modelSubmenu?.settingsChoiceTitle == nil, height.isFinite, height > 0 else { return }
-        let fitted = min(315, max(36, ceil(height)))
+        let fitted = min(Self.settingsMaximumBodyHeight, max(36, ceil(height)))
         measuredSettingsHeights[page] = fitted
         if abs(fitted - settingsBodyHeight) > 1 { settingsBodyHeight = fitted }
     }
@@ -470,7 +481,7 @@ enum OrbDrawer {
         if drawer == .settings, modelSubmenu?.settingsChoiceTitle != nil {
             return modelSubmenu == .captions ? 264 : 218
         }
-        return drawer == .source ? CallSourcePicker.width : drawer == .models ? ModelMenuLayout.width : drawer == .settings ? (settingsCompact ? 286 : 322) : drawer != nil ? 360 : radial && !captions ? 44 : compactWidth }
+        return drawer == .source ? CallSourcePicker.width : drawer == .models ? ModelMenuLayout.width : drawer == .settings ? (settingsCompact ? 286 : Self.settingsMaximumWidth) : drawer != nil ? 360 : radial && !captions ? 44 : compactWidth }
     @Published var modelListHeight = ModelMenuLayout.bodyHeight(rows: ModelMenuLayout.maxRows)
     var bodyHeight: CGFloat {
         guard expanded else { return 0 }
@@ -629,7 +640,17 @@ enum OrbDrawer {
         }
         if drawer == .settings || drawer == .consent {
             let facing = placement.otherPreviews[.settings].flatMap { StickyOrbGeometry.side(of: $0, around: ring) }
-            let attached = StickyOrbGeometry.panel(size: size, around: compactOrb, in: bounds, facing: facing)
+            // Reserve room for every settings page, then grow down from one
+            // top-leading corner. Navigation and late body measurements must
+            // leave the header (especially Back) at the same screen position.
+            let envelopeSize = drawer == .settings
+                ? CGSize(width: Self.settingsMaximumWidth, height: headerHeight + Self.settingsMaximumBodyHeight)
+                : size
+            let envelope = StickyOrbGeometry.panel(size: envelopeSize, around: compactOrb, in: bounds, facing: facing)
+            let attached = drawer == .settings && !envelope.isNull
+                ? CGRect(x: envelope.minX, y: envelope.maxY - min(size.height, envelope.height),
+                         width: min(size.width, envelope.width), height: min(size.height, envelope.height))
+                : envelope
             if !attached.isNull {
                 placement.capsule = attached
                 placement.stickyAuxiliary = true

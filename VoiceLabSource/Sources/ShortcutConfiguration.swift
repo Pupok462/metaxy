@@ -18,7 +18,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Hashable {
         case .holdTranslation: return "Дополнительное удержание"
         case .outgoing: return "Перевод моего голоса"
         case .interruptOriginal: return "Перебить своим голосом"
-        case .incoming: return "Слышу оригинал / перевод"
+        case .incoming: return "Перевод голоса собеседника"
         case .captions: return "Субтитры вкл. / выкл."
         }
     }
@@ -33,7 +33,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Hashable {
         case .holdTranslation: return "Переводить, пока зажаты клавиши"
         case .outgoing: return "Одна кнопка: нажми для включения, нажми снова для выключения. Удерживай для перевода до отпускания."
         case .interruptOriginal: return "Ручной перевод: нажать для сброса. Постоянный: держать для прямой речи, отпустить для возврата"
-        case .incoming: return "Что слышу я"
+        case .incoming: return "Одна кнопка: нажми для включения, нажми снова для выключения. Удерживай для перевода до отпускания."
         case .captions: return "Текст перевода"
         }
     }
@@ -429,7 +429,7 @@ struct ShortcutChord: Codable, Hashable {
     private func releaseAllHeld() {
         releaseMonitor(completed:false)
         // Finish the translation gesture before unwinding a concurrent interruption.
-        for action in [ShortcutAction.outgoing, .holdTranslation] {
+        for action in [ShortcutAction.outgoing, .incoming, .holdTranslation] {
             if let id = ids[action] { releaseHeldShortcut(id) }
         }
         for id in Array(heldIDs) { releaseHeldShortcut(id) }
@@ -560,10 +560,14 @@ struct ShortcutChord: Codable, Hashable {
                 onMonitorHold?(true)
                 return
             }
-            if [.outgoing,.holdTranslation,.ownCaptions,.interruptOriginal].contains(action) {
+            if [.outgoing,.incoming,.holdTranslation,.ownCaptions,.interruptOriginal].contains(action) {
                 // Interrupt has its own edge pair and can cut any outgoing turn.
                 if action == .ownCaptions && !heldIDs.isEmpty { return }
-                guard action == .interruptOriginal || heldIDs.allSatisfy({ $0 == ids[.interruptOriginal] }) else { return }
+                guard action == .interruptOriginal || heldIDs.allSatisfy({ held in
+                    held == ids[.interruptOriginal] ||
+                    (action == .incoming && held == ids[.outgoing]) ||
+                    (action == .outgoing && held == ids[.incoming])
+                }) else { return }
                 heldIDs.insert(id)
             }
             callback?(action)

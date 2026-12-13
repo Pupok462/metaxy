@@ -35,6 +35,7 @@ import UniformTypeIdentifiers
         let label: String
         let value: String
         let enabled: Bool
+        let frame: [Double]?
         var description: String { [role, label, value].joined(separator: " | ") }
     }
     private struct AXSnapshot: Codable, Sendable {
@@ -133,6 +134,8 @@ import UniformTypeIdentifiers
             panel.isReleasedWhenClosed = false; panel.isOpaque = false; panel.backgroundColor = .clear
             panel.hidesOnDeactivate = false; panel.level = .floating; panel.hasShadow = false
             let host = NSHostingView(rootView: root); panel.contentView = host
+            surface.panelHintMotion.attach(to: host)
+            defer { surface.panelHintMotion.finish() }
             defer { panel.orderOut(nil); panel.close() }
             let bounds = screen.visibleFrame
             let positions: [(String, CGPoint, OrbEdge?)] = [
@@ -152,6 +155,13 @@ import UniformTypeIdentifiers
                     avoiding: surface.captions && !placement.captionDock.isNull ? [placement.captionDock] : [])
                 var frame = placement.bounds.union(ornaments.envelope)
                 if surface.captions { frame = frame.union(placement.captionDock) }
+                if let hint = surface.attachedHint(in: placement) {
+                    surface.panelHintMotion.configure(source: hint.attachment.parent, target: hint.attachment.child,
+                        content: hint.attachment.child, sourceRadius: hint.attachment.parentRadius)
+                    frame = frame.union(hint.attachment.bounds)
+                } else if surface.panelHintMotion.visible {
+                    surface.panelHintMotion.setVisible(false)
+                }
                 if let pose = surface.edgePose, !surface.wheelOpen {
                     frame = frame.union(CGRect(x: pose.side == .left ? bounds.minX : bounds.maxX-76,
                         y: placement.hub.y-66, width: 76, height: 132))
@@ -444,6 +454,102 @@ import UniformTypeIdentifiers
                     try check(NSApp.windows.filter { $0.isVisible }.allSatisfy { $0 === panel },
                               "one original NSPanel, no separate settings window: " + name)
                 }
+                if ProcessInfo.processInfo.environment["VOICE_LAB_SETTINGS_ANCHOR_ONLY"] == "1" {
+                    for (position, center, edge) in positions {
+                        surface.edgePose = edge.map { OrbEdgePose(side: $0) }
+                        surface.showSettings(); pages.start(.home)
+                        var ornaments = await fit(center)
+                        let anchor = surface.placement!.capsule
+                        try await capture("anchor-home-" + position, ornaments)
+                        var backFrame: [Double]?
+                        func stationary(_ name: String) async throws {
+                            try attached(name + " / " + position)
+                            let frame = surface.placement!.capsule
+                            try check(frame.minX == anchor.minX && frame.maxY == anchor.maxY,
+                                      "settings top and leading edge stay fixed: " + name + " / " + position)
+                            let ax = try await accessibilitySnapshot()
+                            guard let back = ax.rows.first(where: { $0.role == "AXButton" && $0.label == L10n.text("Назад") })?.frame else {
+                                throw CallError("Back AX frame missing: " + name)
+                            }
+                            if let previous = backFrame {
+                                try check(zip(previous, back).allSatisfy { pair in abs(pair.0 - pair.1) < 0.5 },
+                                          "Back keeps the same screen target: " + name + " / " + position)
+                            } else { backFrame = back }
+                        }
+                        pages.open(.models); ornaments = await fit(center)
+                        try await stationary("models")
+                        try await press("Перевод речи"); ornaments = await fit(center)
+                        try await stationary("speech")
+                        try await press("Подключить новую"); ornaments = await fit(center)
+                        try await stationary("services")
+                        try await press("Soniox"); ornaments = await fit(center)
+                        try await stationary("key")
+                        try await capture("anchor-key-" + position, ornaments)
+                        for step in 1...3 {
+                            try await press("Назад"); ornaments = await fit(center)
+                            try await stationary("back-\(step)")
+                        }
+                        try check(pages.page == .models, "three Back presses return to models: " + position)
+                        try await press("Назад"); ornaments = await fit(center)
+                        try check(pages.page == .home && surface.placement!.capsule.minX == anchor.minX &&
+                            surface.placement!.capsule.maxY == anchor.maxY, "last Back returns to the anchored home: " + position)
+                        try await capture("anchor-return-" + position, ornaments)
+                    }
+                    report.status = "passed"; try writeReport(); return 0
+                }
+                if ProcessInfo.processInfo.environment["VOICE_LAB_SETTINGS_CONNECTIONS_ONLY"] == "1" {
+                    func headerAnchor(in view: NSView) -> OrbAttachedHintHover.Anchor? {
+                        if let anchor = view as? OrbAttachedHintHover.Anchor { return anchor }
+                        return view.subviews.lazy.compactMap { headerAnchor(in: $0) }.first
+                    }
+                    func hint(_ text: String, name: String, center: CGPoint) async throws {
+                        guard let anchor = headerAnchor(in: host), let window = anchor.window else {
+                            throw CallError("Header hover anchor missing: " + name)
+                        }
+                        let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+                        // Inject only this fixture's native hover callback. No global pointer events.
+                        anchor.changed(true, rect)
+                        try? await Task.sleep(for: .seconds(OrbSurface.hintDwell + 0.4))
+                        let ornaments = await fit(center)
+                        let deadline = ProcessInfo.processInfo.systemUptime + 3
+                        while !surface.panelHintMotion.pose.settled && ProcessInfo.processInfo.systemUptime < deadline {
+                            try? await Task.sleep(for: .milliseconds(50))
+                        }
+                        let ax = try await accessibilitySnapshot()
+                        try check(surface.panelHintText == L10n.text(text) && surface.panelHintMotion.pose.settled &&
+                            surface.placement.flatMap { surface.attachedHint(in: $0) }.map { panel.frame.contains($0.attachment.child) } == true &&
+                            ax.rows.contains { $0.description.contains(L10n.text(text)) && $0.role == "AXStaticText" },
+                                  "header hint shown next to its own control: " + name)
+                        try await capture(name, ornaments)
+                        anchor.changed(false, nil)
+                        try? await Task.sleep(for: .milliseconds(450))
+                    }
+                    for (position, center, edge) in positions {
+                        surface.edgePose = edge.map { OrbEdgePose(side: $0) }
+                        surface.showSettings(); pages.start(.models)
+                        var ornaments = await fit(center)
+                        let overview = try await accessibilitySnapshot()
+                        try check(!overview.rows.contains { $0.label == L10n.text("Добавить подключение") },
+                                  "overview has only task connections: " + position)
+                        try await capture("connections-" + position, ornaments)
+                        try await press("Перевод речи"); ornaments = await fit(center)
+                        let empty = try await accessibilitySnapshot()
+                        try check(empty.rows.contains { $0.description.contains(L10n.text("Подключи модель")) } &&
+                            !empty.rows.contains { $0.label.contains(L10n.text("По направлениям")) },
+                                  "empty speech page has invitation and one common model: " + position)
+                        try await capture("connections-empty-" + position, ornaments)
+                        try await hint("Подключить новую", name: "connections-plus-hint-" + position, center: center)
+                        try await press("Подключить новую"); ornaments = await fit(center)
+                        try check(pages.page == .connectionFlow(.kind(.cloud, .speech)), "direct services: " + position)
+                        try await capture("connections-services-" + position, ornaments)
+                        try await press("Soniox"); ornaments = await fit(center)
+                        try check(pages.page == .connectionFlow(.provider(.key(.soniox, nil), .speech)), "direct key editor: " + position)
+                        try await capture("connections-key-" + position, ornaments)
+                        pages.start(.diagnosticReadiness); _ = await fit(center)
+                        try await hint("Повторно проверить готовность к звонку", name: "connections-refresh-hint-" + position, center: center)
+                    }
+                    report.status = "passed"; try writeReport(); return 0
+                }
                 if ProcessInfo.processInfo.environment["VOICE_LAB_SETTINGS_DEVICES_ONLY"] == "1" {
                     let center = positions[0].1
                     let mic = Device(id: 43, uid: "synthetic-mic", name: "Микрофон MacBook Pro", input: 1, output: 0, transport: 0)
@@ -676,10 +782,15 @@ import UniformTypeIdentifiers
                     try await capture("settings-" + position + "-captions", ornaments)
                     try await press("Назад"); _ = await fit(center)
                     try await press("Перевод речи"); _ = await fit(center)
-                    try await press("По направлениям"); _ = await fit(center)
-                    try check(pages.page == .directions, "direction settings inside speech task: " + position)
+                    let speechAX = try await accessibilitySnapshot()
+                    try check(!speechAX.rows.contains { $0.label.contains(L10n.text("По направлениям")) }, "speech has one model for both directions: " + position)
+                    try await capture("settings-" + position + "-speech", ornaments)
+                    try await press("Подключить новую"); _ = await fit(center)
+                    try check(pages.page == .connectionFlow(.kind(.cloud, .speech)), "plus opens services directly: " + position)
+                    try await press("Soniox"); _ = await fit(center)
+                    try check(pages.page == .connectionFlow(.provider(.key(.soniox, nil), .speech)), "service opens key directly: " + position)
                     try await press("Назад"); _ = await fit(center)
-                    try check(pages.page == .speechModel, "Back returns from directions to speech: " + position)
+                    try await press("Назад"); _ = await fit(center)
                     try await press("Назад"); _ = await fit(center)
                     try check(pages.page == .models, "Back returns from speech to connections: " + position)
                     try await press("Назад"); _ = await fit(center)
@@ -1086,28 +1197,38 @@ import UniformTypeIdentifiers
 
     /// Isolated helper entry, before normal app startup. It only reads the named
     /// process's windows and may press one explicitly named accessibility element.
-    nonisolated static func inspectAccessibility(pid: pid_t, pressLabel: String?) -> Int32 {
+    nonisolated static func inspectAccessibility(pid: pid_t, pressLabel: String?, pressLast: Bool = false) -> Int32 {
         func attribute(_ element: AXUIElement, _ name: String) -> Any? {
             var value: CFTypeRef?
             guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
             return value
         }
+        func frame(_ element: AXUIElement) -> [Double]? {
+            guard let position = attribute(element, kAXPositionAttribute), let size = attribute(element, kAXSizeAttribute),
+                  CFGetTypeID(position as CFTypeRef) == AXValueGetTypeID(),
+                  CFGetTypeID(size as CFTypeRef) == AXValueGetTypeID() else { return nil }
+            var point = CGPoint.zero, dimensions = CGSize.zero
+            guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+                  AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { return nil }
+            return [point.x, point.y, dimensions.width, dimensions.height].map(Double.init)
+        }
         let app = AXUIElementCreateApplication(pid)
         var queue = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-        var rows: [AXRow] = []; var pressStatus: Int32?
+        var rows: [AXRow] = []; var pressStatus: Int32?; var pressTarget: AXUIElement?
         while !queue.isEmpty && rows.count < 300 {
             let element = queue.removeFirst()
             let row = AXRow(role: attribute(element, kAXRoleAttribute) as? String ?? "",
                 identifier: attribute(element, kAXIdentifierAttribute) as? String ?? "",
                 label: attribute(element, kAXDescriptionAttribute) as? String ?? attribute(element, kAXTitleAttribute) as? String ?? "",
                 value: attribute(element, kAXValueAttribute).map { String(describing: $0) } ?? "",
-                enabled: attribute(element, kAXEnabledAttribute) as? Bool ?? true)
+                enabled: attribute(element, kAXEnabledAttribute) as? Bool ?? true, frame: frame(element))
             rows.append(row)
-            if pressStatus == nil, let pressLabel, row.label == pressLabel {
-                pressStatus = AXUIElementPerformAction(element, kAXPressAction as CFString).rawValue
+            if let pressLabel, row.label == pressLabel, pressTarget == nil || pressLast {
+                pressTarget = element
             }
             queue.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
         }
+        if let pressTarget { pressStatus = AXUIElementPerformAction(pressTarget, kAXPressAction as CFString).rawValue }
         do {
             let snapshot = AXSnapshot(trusted: AXIsProcessTrusted(), rows: rows, pressStatus: pressStatus)
             FileHandle.standardOutput.write(try JSONEncoder().encode(snapshot)); return 0

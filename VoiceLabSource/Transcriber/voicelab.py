@@ -267,8 +267,11 @@ class LocalBackend:
             self.legacy.to_wav(str(path), str(normalized))
             try:
                 try:
+                    request_options = {'timeout': self.args.stt_timeout} if hasattr(self.args, 'stt_timeout') else {}
+                    if track.get('caption_alignment'):
+                        request_options['caption_alignment'] = True
                     result = self.server.transcribe(str(normalized), track.get('language', self.args.language), self.dictionary,
-                                                    **({'timeout': self.args.stt_timeout} if hasattr(self.args, 'stt_timeout') else {}))
+                                                    **request_options)
                 except (http.client.RemoteDisconnected, urllib.error.URLError, ConnectionResetError):
                     # Bundled whisper.cpp can dereference a null language name
                     # in verbose_json when VAD found no speech and language=auto.
@@ -427,6 +430,19 @@ def make_segments(manifest, responses, legacy, dictionary, repair=True, keep_ech
                            'start_ms': spans[0]['start_ms'], 'end_ms': spans[-1]['end_ms'],
                            'text_raw': piece['text'], 'text': piece['text'], 'timing_spans': spans,
                            'speaker_attribution': attribution}
+                # Keep the measured word clock through speaker splitting and
+                # capture gaps, for speech-synchronous video captions.
+                words = alignment.words_of(row) or []
+                words = [w for w in words if piece['start'] <= w['start'] < w['end'] <= piece['end']]
+                if words and alignment._letters(alignment.join_words(words)) == alignment._letters(piece['text']):
+                    segment['words'] = []
+                    for word in words:
+                        word_spans = map_interval(track, word['start'], word['end'])
+                        if any(b['start_ms'] - a['end_ms'] > 25 for a, b in zip(word_spans, word_spans[1:])):
+                            segment.pop('words')  # a word across missing samples has no continuous wall clock
+                            break
+                        segment['words'].append({'text': word['text'], 'start_ms': word_spans[0]['start_ms'],
+                                                 'end_ms': word_spans[-1]['end_ms']})
                 if 'piece' in piece:
                     segment['split_from'] = f'{tid}-{index + 1}'
                 if piece.get('timing_precision') or precision in ('audio-envelope', 'speaker-window'):
@@ -585,8 +601,8 @@ def process(folder, backend, legacy, args, emit, *, lock_held=False, diarizer=No
             engine = diarization.Broken(str(exc))
         speakers_total = getattr(args, 'speakers', 0) or 0
         code = {name: digest_file(Path(__file__).with_name(name))
-                for name in ('voicelab.py', 'pipeline.py', 'transcribe.py', 'stt.py', 'alignment.py', 'diarization.py')}
-        asr_code = {name: code[name] for name in ('stt.py', 'transcribe.py')}
+                for name in ('voicelab.py', 'pipeline.py', 'transcribe.py', 'stt.py', 'alignment.py', 'diarization.py', 'captioning.py')}
+        asr_code = {name: code[name] for name in ('stt.py', 'transcribe.py', 'captioning.py')}
         options = {'repair': not args.no_repair, 'keep_echo': args.keep_echo, 'speakers': speakers_total}
         # Effective repair terms affect a revision, but machine-local config and
         # its contents must never appear in logs or exported provenance.
@@ -607,8 +623,10 @@ def process(folder, backend, legacy, args, emit, *, lock_held=False, diarizer=No
             responses, diarized, stage_record = {}, {}, {}
 
             def asr(track):
+                if manifest.get('original_import'):
+                    track = dict(track, caption_alignment=True)
                 key = hashlib.sha256(canonical({'audio': input_hashes[track['id']], 'backend': identity,
-                                                'track': {k: track.get(k) for k in ('id', 'language', 'mixed')},
+                                                'track': {k: track.get(k) for k in ('id', 'language', 'mixed', 'caption_alignment')},
                                                 'code': asr_code, 'version': ASR_STAGE_VERSION})).hexdigest()[:24]
                 cached = _cached_json(stages['asr'] / key, 'response.json')
                 if cached is None:
@@ -796,7 +814,7 @@ def run_cli(args, legacy):
             results = asyncio.run(run_chain(
                 folder, config_path=getattr(args, 'voicelab_processor_config', None) or os.environ.get('VOICE_LAB_PROCESSOR_CONFIG'),
                 dictionary=backend.dictionary, review_prompt=legacy.note_prompt(args.action), emit=emit,
-                session_id=read_manifest(folder)['session_id'], run_id=run.name))
+                session_id=read_manifest(folder)['session_id'], run_id=run.name, file_aligner=backend.transcribe))
             return 0 if all(result.status == 'complete' for result in results) else 2
     except SessionBusy as exc:
         print(json.dumps({'event': 'voicelab_progress', 'status': 'error', 'stage': 'busy', 'progress': 0}), flush=True)

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.15.0 (134) — 2026-12-13
+
+- Accept drops on the animated extension of Orbiz, including docked and expanded states.
+- Keep the top edge and Back button of settings stationary while pages resize from the bottom.
+- Keep one speech-translation model for both directions and give incoming speech the same tap/hold shortcut behavior. Share compatible saved connections across tasks.
+- Simplify connection setup with a header plus, direct service/key pages, an empty model invitation and hints anchored near their icons.
+- Save model choices directly from the task picker and give compatible API connections a compact form with model search, advanced settings and a clear save action.
+- Open separate processing pages from the three video choices; hide source-file details, detect the source language automatically, and expose subtitle language/burn controls directly with a full-width action. Audio always produces a processed transcript, with an optional text translation.
+- Require translated subtitles in dubbed video exports instead of silently publishing a video without them.
+- Save repeated video/audio exports at a new revision path and select the latest media in Materials, so an open player cannot show the previous render under the same filename.
+- Burn short, frame-sized captions with the spoken word highlighted instead of full paragraphs. Preserve ASR word timestamps and align dubbed captions to the placed voice track; report estimated timing when word evidence is unavailable.
+- Keep Orbiz, the wheel, settings and captions on the same glass appearance when keyboard focus changes; remove retained sector selection and whole-surface hover lighting.
+- Remove the recording-status caption below automatic call recording in recording settings.
+
 ## 0.14.7 (128) — 2026-12-11
 
 - Combine the file-processing fixes from 127 with the current Orbiz/captions design, white README captures and the faster 16-second guided tour.

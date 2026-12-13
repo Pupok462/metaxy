@@ -14,6 +14,23 @@ Several sessions may share a checkout: agree file ownership or use separate Git
 worktrees. Preserve unrelated edits and keep each task's progress/evidence under
 an ignored scratch directory. A dirty checkout is not an instruction to reset it.
 
+## Local research stays local
+
+Keep model trials, exploratory tests, benchmarks, reports, recordings and other
+research under `local-research/<topic>/` at the checkout root. This directory is
+ignored by Git and excluded from source exports. Existing `.runs/`, `.local-qa/`,
+`output/` and `local-archive/` are local working directories too. The same reserved
+directory names, plus `research/`, `experiments/` and `local-tests/`, are excluded
+even when nested inside an otherwise publishable source tree.
+
+Keep the application's maintained regression tests, fixed synthetic fixtures,
+build tools and CI checks in Git. A one-off investigation does not become an
+application test merely because it uses Swift or Python. Move a reviewed result
+into application source and add a maintained regression test when integrating it.
+Do not force-add local research: the publication check rejects tracked files
+outside the application allowlist. Ignoring a path does not remove existing Git
+history; reviewing and removing any previously tracked material is a separate step.
+
 ## Identify the exact build
 
 `version` and `build_number` in `VoiceLabSource/build.sh` are the only version

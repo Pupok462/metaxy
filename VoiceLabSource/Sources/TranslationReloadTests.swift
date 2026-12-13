@@ -89,24 +89,18 @@ import Foundation
                          "translation reload: previous models close before the new selection is applied")
         SelfTests.assert(defaults.string(forKey: "inEngine") == VoiceEngine.liveTechnical.selectionKey,
                          "translation reload: recovery persists the selected model")
+        SelfTests.assert(vm.outEngine == .liveTechnical && defaults.string(forKey: "outEngine") == VoiceEngine.liveTechnical.selectionKey,
+                         "translation reload: selecting a speech model persists the same engine for both directions")
         switchReady = true
-        vm.inEngine = .live
         steps.removeAll(); modelsAtClose.removeAll(); modelsAtOpen.removeAll()
         vm.selectModel(.liveTechnical, direction: .incoming)
-        SelfTests.assert(vm.switchingModels && vm.inEngine == .live,
-                         "translation reload: normal model handoff keeps the old model until ready")
+        SelfTests.assert(vm.inEngine == vm.outEngine && !vm.switchingModels && steps.isEmpty,
+                         "translation reload: selecting the common model again cannot start independent handoffs")
         let now = ProcessInfo.processInfo.systemUptime
-        let reloaded = vm.reloadTranslation(now: now + 2)
-        SelfTests.assert(reloaded && !vm.switchingModels && vm.inEngine == .liveTechnical && vm.activitySessionID == session &&
-                         steps == ["close-in", "close-out", "open-out", "open-in"] &&
-                         modelsAtClose == [.live] && modelsAtOpen == [.liveTechnical] &&
-                         defaults.string(forKey: "inEngine") == VoiceEngine.liveTechnical.selectionKey,
-                         "translation reload: emergency action applies the pending model and cancels its old handoff")
-        vm.inEngine = .live
-        vm.selectModel(.liveTechnical, direction: .incoming)
         vm.cancelModelSwitch()
-        SelfTests.assert(vm.reloadTranslation(now: now + 4) && vm.inEngine == .live && !vm.switchingModels,
-                         "translation reload: an explicitly cancelled model choice is never restored")
+        SelfTests.assert(vm.reloadTranslation(now: now + 2) && vm.inEngine == vm.outEngine && vm.activitySessionID == session &&
+                         steps == ["close-in", "close-out", "open-out", "open-in"],
+                         "translation reload: recovery preserves the common model and session on switch-ready streams")
         vm.active = false; vm.stop(); monitor.end(waitForWrites: true)
     }
 }

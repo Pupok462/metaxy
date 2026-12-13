@@ -40,6 +40,20 @@ class CueTests(unittest.TestCase):
         self.assertEqual(fm.srt(cues, {"x": "Привет"}), "1\n01:02:03,004 --> 01:02:04,500\nПривет\n")
         self.assertTrue(fm.vtt(cues, {"x": "Привет"}).startswith("WEBVTT\n\n01:02:03.004 --> 01:02:04.500\nПривет"))
 
+    def test_translated_captions_preserve_source_gaps_but_dub_uses_placed_clock(self):
+        import captioning
+        segment = {"id": "s-1", "start_ms": 0, "end_ms": 6000, "speaker_id": "a", "text": "Один два три четыре пять шесть",
+                   "spans": [(0, 1000), (5000, 6000)]}
+        cues = fm.make_cues([segment])
+        texts = {c['id']: c['text'] for c in cues}
+        rows = fm.caption_segments(cues, texts)
+        phrases, _ = captioning.make_phrases(rows)
+        self.assertTrue(all(p['end_ms'] <= 1000 or p['start_ms'] >= 5000 for p in phrases))
+        timing = [dict(c, start_ms=2000, end_ms=3000) for c in cues]
+        placed = fm.caption_segments(cues, texts, timing)
+        phrases, _ = captioning.make_phrases(placed)
+        self.assertTrue(all(2000 <= p['start_ms'] < p['end_ms'] <= 3000 for p in phrases))
+
     def test_job_validation(self):
         self.assertIsNone(fm.read_job(Path(tempfile.gettempdir()) / "missing-session"))
         with self.assertRaises(fm.FileModeError):
@@ -60,6 +74,9 @@ class CueTests(unittest.TestCase):
         self.assertGreater(report[0]["speedup"], 1.5)
         self.assertGreaterEqual(report[1]["late_ms"], 0)
         self.assertGreaterEqual(len(track), 3 * fm.RATE)
+        self.assertEqual(report[0]["start_ms"], 0)
+        self.assertLessEqual(report[0]["end_ms"], report[1]["start_ms"])
+        self.assertAlmostEqual(report[1]["end_ms"] - report[1]["start_ms"], 500)
 
 
 class TranslationContractTests(unittest.TestCase):
@@ -124,11 +141,11 @@ class RunTests(unittest.TestCase):
     def job(self, **job):
         (self.root / "file-job.json").write_text(json.dumps(dict({"schema_version": 1}, **job)))
 
-    def run_job(self):
+    def run_job(self, aligner=None):
         backend = {"type": "local", "provider": "fake", "model": "m", "protocol": "ollama", "base_url": "http://127.0.0.1:1"}
         path = self.root / "processors.json"
         path.write_text(json.dumps({"schema_version": 1, "default_backend": "x", "backends": {"x": backend}}))
-        return fm.run(self.root, translate=self.translate, synthesizer=self.synthesizer, processor_config=path)
+        return fm.run(self.root, translate=self.translate, synthesizer=self.synthesizer, processor_config=path, aligner=aligner)
 
     def test_no_job_is_a_noop(self):
         self.assertIsNone(fm.run(self.root))
@@ -153,7 +170,10 @@ class RunTests(unittest.TestCase):
         self.assertIn("Subtitle: mov_text", dubbed)
         self.assertTrue(json.loads((materials / ".file-modes.json").read_text())["video"])
         # Translation is cached per cues/backend/target: a rerun does not translate again.
-        self.run_job()
+        previous = (materials / "Клип · озвучка en.mp4").read_bytes()
+        repeated = self.run_job()
+        self.assertIn("Клип · озвучка en (2).mp4", repeated)
+        self.assertEqual((materials / "Клип · озвучка en.mp4").read_bytes(), previous)
         self.assertEqual(self.calls, ["fake"])
         self.assertTrue((self.root / "original.mp4").is_file())
 
@@ -161,6 +181,26 @@ class RunTests(unittest.TestCase):
         self.job(modes=["translate", "subtitles"], target_language="en", subtitles={"language": "target"})
         produced = self.run_job()
         self.assertIn("Клип · субтитры en.mp4", produced)
+
+    def test_reexported_video_gets_fresh_path_and_keeps_open_export(self):
+        self.job(modes=["subtitles"], subtitles={"language": "source", "burn": False})
+        first = next(n for n in self.run_job() if n.endswith(".mp4"))
+        materials = self.root / "Материалы"
+        previous = (materials / first).read_bytes()
+        with (materials / first).open("rb") as player:
+            self.job(modes=["subtitles"], subtitles={"language": "source", "burn": True})
+            second = next(n for n in self.run_job() if n.endswith(".mp4"))
+            self.assertNotEqual(first, second)
+            self.assertEqual(player.read(), previous)
+            self.assertEqual((materials / first).read_bytes(), previous)
+        report = json.loads((materials / ".file-modes.json").read_text())
+        self.assertIn(second, report["files"])
+        self.assertNotIn(first, report["files"])
+        probe = lambda name: subprocess.run(
+            [fm._ffmpeg(), "-hide_banner", "-i", str(materials / name)], capture_output=True, text=True).stderr
+        self.assertIn("Subtitle: mov_text", probe(first))
+        self.assertNotIn("Subtitle:", probe(second))
+        self.assertNotEqual((materials / second).read_bytes(), previous)
 
     def test_translation_prompt_change_invalidates_cache(self):
         self.job(modes=["translate"], target_language="en")
@@ -181,23 +221,54 @@ class RunTests(unittest.TestCase):
         self.addCleanup(setattr, fm, "mux_subtitles", real)
         produced = self.run_job()
         materials = self.root / "Материалы"
-        self.assertEqual(calls, [("out.mp4", "Субтитры.en.srt", "en", True)])
+        self.assertEqual(calls, [("out.mp4", "Субтитры.en.ass", "en", True)])
         self.assertEqual([n for n in produced if n.endswith(".mp4")], ["Клип · озвучка en.mp4"])
         self.assertIn("Субтитры.en.srt", produced)
         self.assertEqual(produced.count("Субтитры.en.vtt"), 1)
         self.assertTrue((materials / "Субтитры.en.srt").is_file())
         self.assertEqual(json.loads((materials / ".file-modes.json").read_text())["dub"]["subtitles"], "burned")
 
-    def test_dub_survives_failed_subtitle_mux(self):
+    def test_dub_captions_follow_actual_voice_and_measured_words(self):
+        self.job(modes=["dub"], target_language="en", subtitles={"burn": True})
+        def align(audio, track, work):
+            self.assertEqual(Path(audio).name, "dub.wav")
+            self.assertTrue(track["caption_alignment"])
+            self.assertEqual(track["language"], "en")
+            words = [{"text": text, "start": a, "end": b} for text, a, b in
+                     [("EN", .1, .25), ("Привет.", .25, .4), ("Как", .4, .55), ("дела?", .55, .7),
+                      ("EN", 2.2, 2.4), ("Хорошо!", 2.4, 2.6)]]
+            return {"segments": [{"words": words}]}, []
+        self.run_job(align)
+        materials = self.root / "Материалы"
+        report = json.loads((materials / ".file-modes.json").read_text())
+        self.assertEqual(report["captions"]["dub"]["measured_words"], 6)
+        self.assertEqual(report["captions"]["dub"]["alignment"], "complete")
+        srt = (materials / "Субтитры.en.srt").read_text()
+        self.assertIn("00:00:00,100 --> 00:00:00,400", srt)
+        self.assertIn("00:00:02,200 --> 00:00:02,600", srt)
+
+    def test_source_burn_uses_short_measured_captions(self):
+        self.job(modes=["subtitles"], subtitles={"language": "source", "burn": True})
+        transcript = json.loads((self.root / "transcript.json").read_text())
+        transcript["segments"][0]["words"] = [
+            {"text": text, "start_ms": a, "end_ms": b} for text, a, b in
+            [("Привет.", 100, 400), ("Как", 700, 1000), ("дела?", 1100, 1500)]]
+        (self.root / "transcript.json").write_text(json.dumps(transcript))
+        produced = self.run_job()
+        self.assertIn("Субтитры.ru.ass", produced)
+        report = json.loads((self.root / "Материалы/.file-modes.json").read_text())
+        self.assertEqual(report["captions"]["source"]["measured_words"], 3)
+
+    def test_video_dub_requires_translated_subtitles(self):
         self.job(modes=["translate", "dub"], target_language="en", subtitles={"language": "target", "burn": False})
         real = fm.mux_subtitles
         def broken(*args):
             raise RuntimeError("boom")
         fm.mux_subtitles = broken
         self.addCleanup(setattr, fm, "mux_subtitles", real)
-        produced = self.run_job()
-        self.assertIn("Клип · озвучка en.mp4", produced)
-        self.assertEqual(json.loads((self.root / "Материалы" / ".file-modes.json").read_text())["dub"]["subtitles"], "missing")
+        with self.assertRaisesRegex(fm.FileModeError, "Субтитры не добавились"):
+            self.run_job()
+        self.assertFalse((self.root / "Материалы" / "Клип · озвучка en.mp4").exists())
 
     def test_audio_only_dub_and_source_subtitles(self):
         manifest = json.loads((self.root / "manifest.json").read_text())

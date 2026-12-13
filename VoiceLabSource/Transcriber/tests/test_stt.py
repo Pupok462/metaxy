@@ -84,12 +84,56 @@ class STTTests(unittest.TestCase):
         finally:
             backend.close()
 
+    def test_automatic_file_recognition_uses_available_default_model_and_returns_language(self):
+        legacy = Mock()
+        legacy.DEFAULT_MODEL = 'ggml-available.bin'
+        legacy.dictionary.return_value = ''
+        legacy.WhisperServer.return_value.transcribe.return_value = {'segments': [], 'language': 'en'}
+        backend = stt.Backend(dict(self.config, adapter='whisperCLI', executable='', model='auto',
+                                   locale='auto', incomingLocale='auto'), legacy)
+        try:
+            response, _ = backend.transcribe(self.audio, {'id': 'incoming-original', 'mixed': True}, self.root)
+            legacy.WhisperServer.assert_called_once_with('ggml-available.bin', 'auto')
+            self.assertEqual(legacy.WhisperServer.return_value.transcribe.call_args.args[1], 'auto')
+            self.assertEqual(response['language'], 'en')
+        finally:
+            backend.close()
+
+    def test_default_model_discovery_accepts_turbo_only_in_existing_storage(self):
+        bundled, existing = self.root / 'bundled', self.root / 'existing'
+        bundled.mkdir(); existing.mkdir()
+        (existing / 'ggml-large-v3-turbo.bin').write_bytes(b'synthetic-model-marker')
+        self.assertEqual(transcribe.default_model_location([str(bundled), str(existing)]),
+                         (str(existing), 'ggml-large-v3-turbo.bin'))
+        (bundled / 'ggml-large-v3.bin').write_bytes(b'synthetic-model-marker')
+        self.assertEqual(transcribe.default_model_location([str(bundled), str(existing)]),
+                         (str(bundled), 'ggml-large-v3.bin'))
+
     def test_response_validation(self):
         for response in [[], {}, {'segments': 'no'}, {'segments': [{'text': 'x', 'start': 0, 'end': float('nan')}]}, {'segments': [{'text': 'x', 'start': 0, 'end': 3}]}, {'segments': [{'text': 'x', 'start': True, 'end': 1}]}]:
             with self.subTest(response=response), self.assertRaises(stt.STTError):
                 stt.normalize(response, 1, 'test', 'ru')
         valid = stt.normalize({'segments': [{'text': ' x ', 'start': 0, 'end': 1.01}]}, 1, 'test', 'ru')
         self.assertEqual(valid['segments'][0]['end'], 1)
+
+    def test_file_alignment_preserves_original_clock_in_bundled_whisper(self):
+        legacy = Mock()
+        legacy.dictionary.return_value = ''
+        legacy.WhisperServer.return_value.transcribe.return_value = {'segments': []}
+        backend = stt.Backend(dict(self.config, adapter='whisperCLI', executable=''), legacy)
+        try:
+            backend.transcribe(self.audio, {'id': 'incoming-original', 'caption_alignment': True}, self.root)
+            self.assertTrue(legacy.WhisperServer.return_value.transcribe.call_args.kwargs['caption_alignment'])
+        finally:
+            backend.close()
+        server = transcribe.WhisperServer.__new__(transcribe.WhisperServer)
+        endpoint, calls = self.server()
+        server.port = int(endpoint.split(':')[-1].split('/')[0])
+        server.transcribe(self.audio, 'ru', '', caption_alignment=True)
+        self.assertIn(b'name="vad"\r\n\r\nfalse\r\n', calls[0][2])
+        self.assertIn(b'name="token_timestamps"\r\n\r\ntrue\r\n', calls[0][2])
+        server.transcribe(self.audio, 'ru', '')
+        self.assertNotIn(b'name="vad"', calls[1][2])
 
     def test_unsafe_endpoint_and_missing_cloud_consent(self):
         for endpoint in ['http://example.com', 'https://user:password@example.com/v1', 'https://example.com/v1?key=secret', 'https://example.com/v1#secret', 'file:///tmp/model']:
@@ -98,6 +142,20 @@ class STTTests(unittest.TestCase):
         with self.assertRaises(stt.STTError):
             stt.validate(dict(self.config, adapter='openAITranscription', endpoint='https://example.com/v1'))
         stt.validate(dict(self.config, adapter='openAITranscription', endpoint='http://127.0.0.1:9000/v1'))
+
+    def test_top_level_and_tokenized_word_timestamps_survive(self):
+        top = {'segments': [{'text': 'Hello world!', 'start': 0, 'end': 1}],
+               'words': [{'word': 'Hello', 'start': .1, 'end': .4}, {'word': 'world', 'start': .5, 'end': .9}]}
+        result = stt.normalize(top, 1, 'api', 'en')['segments'][0]
+        self.assertEqual([(w['text'], w['start'], w['end']) for w in result['words']],
+                         [('Hello', .1, .4), ('world', .5, .9)])
+        row = {'text': 'Привет, мир!', 'start': 0, 'end': 1, 'words': [
+            {'word': ' При', 'start': .1, 'end': .2}, {'word': 'вет', 'start': .2, 'end': .35},
+            {'word': ',', 'start': .35, 'end': .35}, {'word': ' мир', 'start': .5, 'end': .8},
+            {'word': '!', 'start': .8, 'end': .8}]}
+        result = stt.normalize({'segments': [row]}, 1, 'whisper', 'ru')['segments'][0]
+        self.assertEqual([(w['text'], w['start'], w['end']) for w in result['words']],
+                         [('Привет,', .1, .35), ('мир!', .5, .8)])
 
     def server(self, redirect=False):
         calls = []
@@ -130,17 +188,26 @@ class STTTests(unittest.TestCase):
             self.run_adapter(dict(self.config, adapter='openAITranscription', endpoint=endpoint))
         self.assertEqual(len(calls), 1)
 
+    def test_whisper_api_requests_both_word_and_segment_timestamps(self):
+        endpoint, calls = self.server()
+        self.run_adapter(dict(self.config, adapter='openAITranscription', model='whisper-1', endpoint=endpoint))
+        for granularity in (b'word', b'segment'):
+            self.assertIn(b'name="timestamp_granularities[]"\r\n\r\n' + granularity + b'\r\n', calls[0][2])
+
     def test_long_audio_chunks_preserve_offsets(self):
         self.wav(self.audio, 301, rate=100)
         config = dict(self.config, adapter='openAITranscription', endpoint='http://127.0.0.1:9000/v1')
         calls = []
         def recognize(path, config, locale):
             seconds, _ = stt.audio_info(path); calls.append(seconds)
-            return {'segments': [{'start': 0, 'end': seconds, 'text': 'chunk'}]}
+            return {'segments': [{'start': 0, 'end': seconds, 'text': 'chunk',
+                                  'words': [{'text': 'chunk', 'start': .1, 'end': .9}]}]}
         with patch.object(stt, 'request_api', side_effect=recognize):
             result = self.run_adapter(config)
         self.assertEqual(calls, [300, 1])
         self.assertEqual([(r['start'], r['end']) for r in result['segments']], [(0, 300), (300, 301)])
+        self.assertEqual([(r['words'][0]['start'], r['words'][0]['end']) for r in result['segments']],
+                         [(.1, .9), (300.1, 300.9)])
 
     def test_native_entry_point_and_language(self):
         config = dict(self.config, adapter='appleSpeech')

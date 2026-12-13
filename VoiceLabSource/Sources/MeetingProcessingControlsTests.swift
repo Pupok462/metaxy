@@ -32,6 +32,14 @@ import Foundation
             check(callConfig.stt?.incomingLocale == "en-US" && unchangedCaptureHash == captureHash, "file language leaves call settings and capture manifest unchanged")
             try FileJob(preset: .translatedText, target: "ru", source: "en").write(to: imported.directory, defaults: defaults)
             check(try callConfig.forFile(in: imported.directory).stt?.incomingLocale == "en", "changing the file language invalidates the ASR connection snapshot")
+            try FileJob(preset: .transcript, target: "en", source: "auto").write(to: imported.directory, defaults: defaults)
+            let automatic = try callConfig.forFile(in: imported.directory)
+            check(automatic.language == "auto" && automatic.stt?.locale == "auto" && automatic.stt?.incomingLocale == "auto", "file ASR automatically detects the source language")
+            check(automatic.stt?.adapter == .whisperCLI && automatic.stt?.model == "auto", "automatic imports use the bundled multilingual recognizer with its available model")
+            let automaticEnvironment = try automatic.childEnvironment(allowsCloud: false, inherited: [:], credential: { _ in nil })
+            let automaticSTT = try JSONDecoder().decode(STTConfiguration.self, from: Data(automaticEnvironment["METAXY_STT_CONFIG"]!.utf8))
+            check(automaticSTT.model == "auto" && automaticSTT.incomingLocale == "auto", "automatic file recognition passes launch validation and reaches the child process")
+            check(callConfig.stt?.adapter == .appleSpeech && callConfig.stt?.incomingLocale == "en-US", "automatic file recognition leaves the call connection unchanged")
             try FileManager.default.removeItem(at: imported.directory.appendingPathComponent(FileJob.fileName))
             if let ffmpeg = Bundle.main.resourceURL?.appendingPathComponent("TranscriberRuntime/ffmpeg"), FileManager.default.isExecutableFile(atPath: ffmpeg.path) {
                 for format in ["m4a", "mp3", "aiff", "caf", "mp4", "aac", "flac", "ogg", "opus", "webm", "mov", "mkv", "wma", "m4b", "3gp", "mpeg", "mpg", "avi", "m4v", "wave", "aif"] {
@@ -89,7 +97,15 @@ import Foundation
             check(file.prepare([original], hq: hq) && file.canStart, "file screen enables the first run")
             file.runID = imported.sessionID
             file.preset = .translatedText; file.target = "en"
-            check(file.canStart && file.job.modes == ["translate", "subtitles"], "rerun uses the current options after a failed attempt")
+            check(file.canStart && file.job.modes == ["translate"], "rerun uses the current options after a failed attempt")
+            check(file.job.source == "auto", "audio ignores the saved source language and detects it automatically")
+            check(FileJobPreset.available(.audio) == [.transcript, .translatedText], "audio has only transcript and optional text translation")
+            let pages = PreferencesNavigation()
+            pages.start(.videoFile); pages.open(.videoProcessing(.subtitles)); pages.open(.fileSubtitles)
+            pages.back()
+            check(pages.page == .videoProcessing(.subtitles), "subtitle language returns to the processing page")
+            pages.back()
+            check(pages.page == .videoFile, "processing back returns to the three video choices")
             file.importing = true
             file.start(root: library) // An in-flight import must reject another start synchronously.
             check(file.importing && !file.canStart, "a second click is blocked during import")

@@ -1001,15 +1001,24 @@ private final class CoachingResponse: URLProtocol {
         let settingsBounds = CGRect(x: 0, y: 0, width: 1280, height: 800)
         for (name, center, edge): (String, CGPoint, OrbEdge?) in [
             ("free", CGPoint(x: 640, y: 400), nil), ("left", CGPoint(x: 0, y: 400), .left),
-            ("right", CGPoint(x: 1280, y: 400), .right), ("corner", CGPoint(x: 1280, y: 800), .right)
+            ("right", CGPoint(x: 1280, y: 400), .right), ("corner", CGPoint(x: 1280, y: 800), .right),
+            ("bottom", CGPoint(x: 640, y: 0), nil), ("top", CGPoint(x: 640, y: 800), nil)
         ] {
             attachedSurface.edgePose = edge.map { OrbEdgePose(side: $0) }
+            var settingsAnchor: CGPoint?
             for page: PreferencesPage in [.home, .models, .coaching] {
                 attachedSurface.prepareSettingsPage(page)
-                let layout = attachedSurface.arrange(at: center, in: settingsBounds)
-                check(layout.stickyAuxiliary && settingsBounds.contains(layout.capsule) &&
-                      !layout.capsule.intersects(layout.ringFrame) && layout.bounds.contains(layout.capsule),
-                      "notebook: attached settings \(page.title) stays beside wheel and within screen at \(name)")
+                for height: CGFloat in [36, 176, 315, 80] {
+                    attachedSurface.fitSettingsPage(page, height: height)
+                    let layout = attachedSurface.arrange(at: center, in: settingsBounds)
+                    let anchor = CGPoint(x: layout.capsule.minX, y: layout.capsule.maxY)
+                    if settingsAnchor == nil { settingsAnchor = anchor }
+                    check(layout.stickyAuxiliary && settingsBounds.contains(layout.capsule) &&
+                          !layout.capsule.intersects(layout.ringFrame) && layout.bounds.contains(layout.capsule) &&
+                          layout.capsule.height == attachedSurface.headerHeight + height &&
+                          anchor == settingsAnchor,
+                          "notebook: settings \(page.title) height \(height) preserves top and Back column at \(name)")
+                }
             }
         }
 

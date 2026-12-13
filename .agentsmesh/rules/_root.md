@@ -17,6 +17,7 @@ Edit canonical project rules under the .agentsmesh directory, then regenerate wi
 - Keep active sessions intact: build and test with the same separate `VOICE_LAB_BUILD_APP` path. Never restart the user's app or audio services as a side effect of verification.
 - Run `make verify`, `make build` and `make test` before delivery; record skipped graphical, provider, device and live-call checks. Use focused commits, explicit staging and the source-publication allowlist.
 - Ask the owner to confirm the concrete reviewed candidate before public publication. Generated Claude/Codex adapters and machine-specific overrides stay outside the public snapshot.
+- Keep local research, model experiments, one-off tests, benchmarks and their results in ignored `local-research/<topic>/`. Existing `.runs/`, `.local-qa/`, `output/` and `local-archive/` remain local. Never stage or export these materials. Keep the application's maintained regression tests and CI checks in Git; promote research into application source only as a separately reviewed change.
 
 ## Recent Changes
 

@@ -92,6 +92,18 @@ class VoiceLabTests(unittest.TestCase):
                             diarizer=FakeEngine([(0, 2, 'synthetic-voice')]))
         return run, events
 
+    def test_imported_file_requests_word_clock_without_changing_call_asr(self):
+        backend = V.FixtureBackend(self.source)
+        backend.transcribe = Mock(wraps=backend.transcribe)
+        self.run_processor(backend)
+        self.assertTrue(backend.transcribe.call_args_list)
+        self.assertTrue(all(not call.args[1].get('caption_alignment') for call in backend.transcribe.call_args_list))
+        backend.transcribe.reset_mock()
+        self.write_manifest(dict(self.manifest, original_import={'file': 'original.mp4', 'name': 'synthetic.mp4'}))
+        self.run_processor(backend)
+        self.assertTrue(backend.transcribe.call_args_list)  # A different ASR cache key.
+        self.assertTrue(all(call.args[1]['caption_alignment'] for call in backend.transcribe.call_args_list))
+
     def cli(self, *extra, enabled=True):
         env = dict(os.environ, VOICELAB_ALLOW_TEST_FIXTURES='1' if enabled else '0')
         return subprocess.run([sys.executable, str(ROOT / 'transcribe.py'), '--voicelab', str(self.folder),
@@ -404,6 +416,19 @@ class VoiceLabTests(unittest.TestCase):
         turns = V.make_turns(segments)
         self.assertEqual(len(turns), 1)
         self.assertEqual(turns[0]['segment_ids'], [s['id'] for s in segments])
+
+    def test_word_timestamps_project_to_session_clock_without_spanning_capture_gap(self):
+        manifest = V.read_manifest(self.folder)
+        def recognize(words):
+            own = {'segments': [{'start': .7, 'end': 1.3, 'text': 'До после', 'words': words}]}
+            segments, _, _ = V.make_segments(manifest, {'outgoing-original': (own, [])}, transcribe, '')
+            return segments[0]
+        segment = recognize([{'text': 'До', 'start': .7, 'end': .9},
+                             {'text': 'после', 'start': 1.1, 'end': 1.3}])
+        self.assertEqual([(w['start_ms'], w['end_ms']) for w in segment['words']], [(1700, 1900), (5100, 5300)])
+        broken = recognize([{'text': 'До', 'start': .7, 'end': 1.1},
+                            {'text': 'после', 'start': 1.1, 'end': 1.3}])
+        self.assertNotIn('words', broken)
 
     def test_processing_option_changes_create_new_revision(self):
         run, _ = self.run_processor()
