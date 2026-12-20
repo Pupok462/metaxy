@@ -49,7 +49,9 @@ Between calls, use dictation to turn a spoken thought into text on your clipboar
 
 Live captions keep the latest phrases in view, with separate incoming and outgoing speech. Show the original text alongside a translation when available.
 
-<p align="center"><img src="docs/assets/metaxy-captions-en.png" width="640" alt="Floating native captions with English sample text" /></p>
+<p align="center"><img src="docs/assets/metaxy-captions-en.gif" width="640" alt="Looping scripted conversation: English and Russian captions arrive word by word and previous phrases move up" /></p>
+
+*Scripted EN/RU conversation; timing is illustrative.*
 
 ### Turn a meeting into a transcript and a recap
 
@@ -81,7 +83,7 @@ Connect a supported local server or remote service. Set the endpoint and model f
 
 <p align="center"><img src="docs/assets/metaxy-api-en.png" width="640" alt="Server connection choices: recognition API, text API and Ollama" /></p>
 
-*Captured from native app views with sample data in a separate process. The GIF is a guided tour: fixture state triggers the existing animations and hints, and a pointer is added in editing. No live calls, private endpoints or keys are shown.*
+*Captured from native app views with sample data in a separate process. The Orbiz GIF is a guided tour: fixture state triggers the existing animations and hints, and a pointer is added in editing. No live calls, private endpoints or keys are shown.*
 
 Bring your own provider accounts. Metaxy is free software; external APIs may charge separately. Audio or text goes to the provider you select. [How data is handled →](docs/privacy.md)
 
