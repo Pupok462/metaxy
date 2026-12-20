@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.1 (145) — 2026-12-20
+
+- Keep live-caption text in stable glass slots when new phrases arrive; remove overlapping speaker labels, font resizing and text flying between cards.
+- Fade newly visible history rows together with their native glass and update streamed words in place. Replace the waiting message immediately when speech starts.
+- Re-record the README captions demo from the corrected native interface.
+
 ## 0.15.1 (143) — 2026-12-20
 
 - Remove the forced opaque snapshot material so captures retain the normal glass appearance.

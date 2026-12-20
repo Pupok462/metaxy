@@ -94,9 +94,21 @@ struct LiveCaptionPhrases {
     }
 }
 
-/// Keep each phrase at its own native size while the other phrases move.
+/// Keep current and history text anchored to their native glass slots.
 /// These dimensions also reserve a stable caption region in the NSPanel.
 enum CaptionStackLayout {
+    /// Glass is anchored by depth, so ink must keep the same identity. A phrase
+    /// becoming history changes slots without shrinking or flying between them.
+    struct Slot: Identifiable {
+        let depth: Int
+        let phrase: CaptionPhrase
+        var id: Int { depth }
+    }
+    static func slots(_ entries: [CaptionPhrase]) -> [Slot] {
+        let visible = Array(entries.suffix(3))
+        return visible.enumerated().map { Slot(depth: visible.count - 1 - $0.offset, phrase: $0.element) }
+    }
+
     static let previousHeight: CGFloat = 40
     static let currentHeight: CGFloat = 78
     static let spacing: CGFloat = 5
@@ -271,12 +283,6 @@ struct LiveCaptionStack: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var movement: AnyTransition {
-        guard !reduced else { return .opacity }
-        return .asymmetric(insertion: .offset(y: 6).combined(with: .opacity),
-                           removal: .offset(y: -8).combined(with: .opacity))
-    }
-
     @ViewBuilder var body: some View {
         if let visibleEntries { stack(visibleEntries) }
         else {
@@ -288,17 +294,19 @@ struct LiveCaptionStack: View {
 
     private func stack(_ entries: [CaptionPhrase]) -> some View {
             VStack(alignment:.leading, spacing: CaptionStackLayout.spacing) {
-                ForEach(entries) { phrase in
-                    let depth = entries.count - 1 - (entries.firstIndex(where: { $0.id == phrase.id }) ?? 0)
+                ForEach(CaptionStackLayout.slots(entries)) { slot in
+                    let phrase = slot.phrase
+                    let depth = slot.depth
                     let outgoing = phrase.id.direction == .outgoing
                     let speaker = outgoing ? L10n.text("Я") : L10n.text("Собеседник")
                     let language = outgoing ? outgoingLanguage : incomingLanguage
                     CaptionGlassTile(current: depth == 0, attached: depth == linkedDepth) {
                         phraseContent(phrase, depth: depth, outgoing: outgoing)
+                            .transaction { $0.animation = nil; $0.disablesAnimations = true }
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(speaker + ", " + language + ". " + phrase.text)
-                    .transition(movement)
+                    .transition(.opacity)
                 }
                 if entries.isEmpty, let emptyText {
                     CaptionGlassTile(current: true, attached: linkedDepth == 0) {
@@ -314,7 +322,7 @@ struct LiveCaptionStack: View {
             }
             .frame(maxWidth:.infinity,alignment:.leading)
             .frame(height: CaptionStackLayout.stackHeight, alignment: .bottom)
-            .animation(reduced ? .easeOut(duration:0.14) : .easeOut(duration:0.24),value:entries.map(\.id))
+            .animation(reduced || entries.count < 2 ? nil : .easeOut(duration:0.18), value: entries.count)
     }
 
     private func phraseContent(_ phrase: CaptionPhrase, depth: Int, outgoing: Bool) -> some View {
