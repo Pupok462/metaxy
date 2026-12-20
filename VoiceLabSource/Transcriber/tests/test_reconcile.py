@@ -127,7 +127,8 @@ class ReconcileTests(unittest.TestCase):
         exported = (self.folder / 'Материалы' / 'Транскрипт.md').read_text()
         self.assertIn('правок 3, не решено 0', exported)
         self.assertNotIn('(?)**', exported)
-        self.assertIn('Собеседник 2** · `incoming-original-2~2`: я начну.', exported)
+        self.assertNotIn('«(?)»', exported)
+        self.assertIn('Собеседник 2**: я начну.', exported)
         # The raw version keeps the original evidence for audit.
         self.assertEqual(self.segment('incoming-original-4')['speaker_attribution']['method'], 'ambiguous')
 

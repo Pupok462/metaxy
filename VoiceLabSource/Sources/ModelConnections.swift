@@ -81,6 +81,7 @@ enum ModelConnectionAdapter: String, Codable, CaseIterable, Identifiable, Sendab
 }
 
 struct ModelConnectionRecord: Codable, Hashable, Identifiable, Sendable {
+    var lifecycle: CredentialLifecycleMetadata?
     var setupKind: String?
     var service: String?
     var id = UUID()
@@ -164,11 +165,13 @@ struct ModelConnectionsDocument: Codable, Equatable, Sendable {
     @Published private(set) var document: ModelConnectionsDocument
     @Published private(set) var error = ""
     let defaults: UserDefaults
+    private let deleteKey: (String) throws -> Void
     private let writeKey: (String, String) throws -> Void
 
     init(defaults: UserDefaults = .standard,
-         writeKey: @escaping (String, String) throws -> Void = { try KeyStore.saveProvider($1, name: $0) }) {
-        self.defaults = defaults; self.writeKey = writeKey
+         writeKey: @escaping (String, String) throws -> Void = { try KeyStore.saveProvider($1, name: $0) },
+         deleteKey: @escaping (String) throws -> Void = { try KeyStore.removeCredential(provider: $0) }) {
+        self.defaults = defaults; self.writeKey = writeKey; self.deleteKey = deleteKey
         do { document = try Self.read(defaults: defaults) }
         catch { document = ModelConnectionsDocument(); self.error = error.localizedDescription }
     }
@@ -319,7 +322,7 @@ struct ModelConnectionsDocument: Codable, Equatable, Sendable {
         let data = try JSONEncoder().encode(next)
         defaults.set(data, forKey: Self.storageKey); document = next
     }
-    func save(_ record: ModelConnectionRecord, key: String = "", assigningTo task: String? = nil, activateText: ((ModelConnectionRecord) throws -> Void)? = nil) throws {
+    func save(_ record: ModelConnectionRecord, key: String = "", lifecycleOverride: CredentialLifecycleMetadata? = nil, assigningTo task: String? = nil, activateText: ((ModelConnectionRecord) throws -> Void)? = nil) throws {
         guard error.isEmpty else { throw CallError(error) }
         if let task {
             let compatible = task == "meetingProcessing" ? record.adapter.route != nil : task == DiarizationConfiguration.task ? record.adapter.isDiarization : STTTaskKind(rawValue: task) != nil && record.adapter.stt != nil
@@ -329,11 +332,25 @@ struct ModelConnectionsDocument: Codable, Equatable, Sendable {
         guard !activeText || activateText != nil else { throw CallError("Активное текстовое подключение нужно обновить вместе с обработчиком.") }
         var candidate = record
         try Self.validate(candidate)
+        if let previous = document.connections.first(where: { $0.id == candidate.id }),
+           previous.endpoint != candidate.endpoint || previous.model != candidate.model || previous.keychainReference != candidate.keychainReference {
+            candidate.lifecycle = nil
+        }
         let secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        var createdReference: String?
+        var committed = false
+        defer {
+            if !committed, let createdReference { try? deleteKey(createdReference) }
+        }
         if !secret.isEmpty {
             guard candidate.adapter.isHTTP else { throw CallError("Этот адаптер не использует API-ключ.") }
             let reference = "connection_" + candidate.id.uuidString.replacingOccurrences(of: "-", with: "_") + "_" + UUID().uuidString.replacingOccurrences(of: "-", with: "_")
-            try writeKey(reference, secret); candidate.keychainReference = reference
+            try writeKey(reference, secret); candidate.lifecycle = nil; createdReference = reference; candidate.keychainReference = reference
+        }
+        if var explicit = lifecycleOverride, explicit.source == .user || explicit.expiresAt == nil {
+            explicit.fingerprint = CredentialLifecycleMetadata.fingerprint(key: candidate.keychainReference ?? "", scope: candidate.endpoint + "/" + candidate.model)
+            if candidate.keychainReference != record.keychainReference || !secret.isEmpty { explicit.checkedAt = nil }
+            candidate.lifecycle = explicit
         }
         var next = document
         if let index = next.connections.firstIndex(where: { $0.id == candidate.id }) { next.connections[index] = candidate }
@@ -342,6 +359,7 @@ struct ModelConnectionsDocument: Codable, Equatable, Sendable {
         let data = try JSONEncoder().encode(next)
         if activeText { try activateText?(candidate) }
         defaults.set(data, forKey: Self.storageKey); document = next
+        committed = true
     }
     func assign(_ id: UUID?, to task: String) throws {
         guard STTTaskKind(rawValue: task) != nil || task == DiarizationConfiguration.task else { throw CallError("Для текстовой задачи требуется сохранить настройки обработчика вместе с назначением.") }

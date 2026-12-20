@@ -463,6 +463,12 @@ enum OrbDrawer {
         cancelLayoutEdit()
         clearSelection()
     }
+    func finishFileSelection(wasExpanded: Bool) {
+        guard drawer == .settings else { return }
+        back()
+        if !wasExpanded && drawer == nil { dismissRing() }
+    }
+
     func showSettings() {
         if drawer != .settings { settingsParent = drawer }
         expanded = true; drawer = .settings

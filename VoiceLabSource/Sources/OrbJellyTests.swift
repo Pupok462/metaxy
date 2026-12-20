@@ -3,6 +3,10 @@ import SwiftUI
 /// Offline geometry and physics checks for the soft dock and the soft drop.
 enum OrbJellyTests {
     @MainActor static func nativeFileDrop() {
+        guard NativeUISmoke.hasWindowServer else {
+            print("SKIP: native file drop requires WindowServer")
+            return
+        }
         let check = SelfTests.assert
         let bounds = CGRect(x: 0, y: 0, width: 1024, height: 768)
         let window = NSWindow(contentRect: CGRect(x: 100, y: 120, width: 300, height: 220),

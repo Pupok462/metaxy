@@ -18,14 +18,21 @@ Windows and Intel Macs are not supported by this installer.
 | `Between.driver`, displayed as Metaxy | GPLv3 virtual microphone in the system HAL directory |
 | Portable Python 3.12 inside the app | Service runtime for the API/file pipeline; no separate Python setup |
 
-**No models or inference engines are downloaded.** No Homebrew, Ollama, Whisper,
+**No translation/transcription models or inference engines are downloaded.**
+A small MIT-licensed Silero VAD is bundled for local original-audio catch-up
+through the system CoreML framework; see [the audio architecture](original-audio-vad.md). No Homebrew, Ollama, Whisper,
 sherpa-onnx, llama.cpp or FFmpeg is installed. Python is the only downloaded service
 dependency (about 21 MiB compressed); its URL and SHA-256 are pinned in
 [`scripts/runtime-lock.json`](../scripts/runtime-lock.json). Python and component
 licenses are retained inside the app. Existing local models are not copied.
+The bundled service Python omits pip, development headers and the IDLE/Tk GUI
+tools; the API/file backend and component license notices are retained. Provider
+tools and their packages belong in the user's own environment. Explicit
+`--runtime` inputs are reused as supplied after validation.
 
 The app targets **Apple Silicon, macOS 15+**. Allow **3 GB free build space** in
-addition to Apple's development tools. The installer derives its minimum macOS
+addition to Apple's development tools. This is temporary build space, not the
+installed application size. The installer derives its minimum macOS
 from bundled binaries and checks it against the host. Earlier macOS versions
 than the tested macOS 26 are not yet validated.
 The **source build needs macOS SDK 26+**. If Apple's Command Line Tools are absent,
@@ -71,7 +78,10 @@ speech/voice assets through its own OS settings. Metaxy does not install them.
 ## Optional features
 
 - For local transcription, install the chosen ASR tools/models yourself and set
-  the corresponding connection or executable/model path.
+  the corresponding connection or executable/model path. Call originals use
+  Whisper; a compatible Whisper/sherpa tool set can live in
+  `~/Library/Application Support/LiveCallTranslator/ASRRuntime`, outside the app,
+  so a service-only update preserves access to it. See [local transcription](getting-started.md#local-transcription).
 - For speaker separation, supply a compatible ONNX runtime/model set or your own
   command, then explicitly select it in the connections settings.
 - For text processing, connect a compatible API or your existing local server.

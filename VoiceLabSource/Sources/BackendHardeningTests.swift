@@ -109,8 +109,8 @@ enum BackendHardeningTests {
               !StreamingHTTP.retryable(URLError(.cancelled)),
               "network: transient transport errors retry, cancellation does not")
         check(StreamingHTTP.delay(attempt: 0, retryAfter: nil) == 0.4 && StreamingHTTP.delay(attempt: 1, retryAfter: nil) == 1.2 &&
-              StreamingHTTP.delay(attempt: 0, retryAfter: "30") == 3 && StreamingHTTP.delay(attempt: 0, retryAfter: "1") == 1,
-              "network: backoff honours Retry-After but caps waits at 3 s mid-call")
+              StreamingHTTP.delay(attempt: 0, retryAfter: "30") == 30 && StreamingHTTP.delay(attempt: 0, retryAfter: "1") == 1,
+              "network: backoff preserves Retry-After for the caller to enforce its budget")
         let frame = Data((0..<40_000).map { UInt8($0 % 251) })
         var other = frame; other[0] ^= 0xFF
         check(ProviderEventLedger.digest(frame) == ProviderEventLedger.digest(frame) &&

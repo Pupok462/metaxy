@@ -27,6 +27,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import urllib.request
 import uuid
 import wave
@@ -284,6 +285,32 @@ def translation_text(text, source):
     if compact("".join(p["source"] for p in parts)) != compact(source):
         raise ValueError("source fragments must cover the entire input verbatim, in order")
     return " ".join(p["translation"].strip() for p in parts)
+
+
+async def translate_in_order(cues, job, backend, credentials, emit, translate, cache):
+    # The cache key binds these checkpoints to cues, model, prompt and target.
+    partial = cache.with_suffix(".partial")
+    texts = {}
+    if partial.is_file() and not partial.is_symlink():
+        try:
+            saved = json.loads(partial.read_bytes())
+            if isinstance(saved, dict):
+                for cue in cues:
+                    value = saved.get(cue["id"])
+                    if not isinstance(value, str) or not value.strip():
+                        break
+                    texts[cue["id"]] = value
+        except ValueError:
+            pass
+    emit("file:translate", len(texts) / max(1, len(cues)))
+    for offset in range(len(texts), len(cues), 16):
+        batch = cues[offset:offset + 16]
+        def progress(stage, fraction):
+            emit(stage, (offset + len(batch) * fraction) / len(cues))
+        texts.update(await translate(batch, job, backend, credentials, progress))
+        if offset + len(batch) < len(cues):
+            _write(partial, json.dumps(texts, ensure_ascii=False))
+    return texts
 
 
 async def translate_cues(cues, job, backend_dict, credentials=None, emit=lambda *_: None):
@@ -553,14 +580,27 @@ def shift_pitch(samples, ratio):
         return read_wav(target)
 
 
+_MAX_TTS_RESPONSE_BYTES = 64 * 1024 * 1024
+
+
+class _NoTTSRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _post(url, body, headers):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers=dict(headers, **{"Content-Type": "application/json"}))
     try:
-        with urllib.request.urlopen(req, timeout=120) as response:
-            return response.read()
+        with urllib.request.build_opener(_NoTTSRedirect()).open(req, timeout=120) as response:
+            data = response.read(_MAX_TTS_RESPONSE_BYTES + 1)
+            if len(data) > _MAX_TTS_RESPONSE_BYTES:
+                raise FileModeError("Ответ сервиса озвучки превышает допустимый размер.")
+            return data
     except OSError as exc:
         status = getattr(exc, "code", None)
+        if hasattr(exc, "close"):
+            exc.close()
         raise FileModeError("Сервис озвучки отказал" + (f" (HTTP {status})." if status else ".")) from None
 
 
@@ -591,10 +631,15 @@ def has_video(path):
     return any("Video:" in line and "attached pic" not in line for line in probe.stderr.splitlines())
 
 
+# Use the same square-pixel canvas for ASS layout and encoding. The source
+# may be anamorphic (1280x720 SAR 27:26 gives an odd 1329px after truncation).
+CAPTION_SCALE = "scale=2*round(iw*if(gt(sar\\,0)\\,sar\\,1)/2):2*ceil(ih/2),setsar=1"
+
+
 def video_size(path):
     """Displayed frame size, after FFmpeg's autorotation and sample-aspect ratio."""
     probe = subprocess.run([_ffmpeg(), "-hide_banner", "-nostdin", "-i", str(path), "-map", "0:v:0",
-                            "-frames:v", "1", "-vf", "scale=iw*sar:ih,setsar=1,showinfo", "-an", "-f", "null", "-"],
+                            "-frames:v", "1", "-vf", CAPTION_SCALE + ",showinfo", "-an", "-f", "null", "-"],
                            capture_output=True, text=True, timeout=60)
     match = re.search(r"\[Parsed_showinfo[^\n]*\bn:\s*0\b[^\n]*\bs:(\d+)x(\d+)", probe.stderr)
     if probe.returncode or not match:
@@ -609,21 +654,46 @@ def _encode(copy_args, encode_args):
     _run(encode_args, timeout=7200)
 
 
-def mux_subtitles(original, subtitle, target, language, burn):
+def _burn_video(args, cwd, duration_ms, report):
+    progress = Path(cwd) / "progress.txt"
+    progress.unlink(missing_ok=True)
+    deadline = time.monotonic() + 7200
+    with subprocess.Popen([args[0], "-progress", str(progress), *args[1:]], cwd=cwd,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+        try:
+            while proc.poll() is None:
+                try:
+                    return proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= deadline:
+                        raise FileModeError("Время обработки видео истекло.")
+                    if duration_ms and progress.exists():
+                        with progress.open("rb") as stream:
+                            stream.seek(max(0, progress.stat().st_size - 4096))
+                            times = re.findall(rb"out_time_us=(\d+)\n", stream.read())
+                        if times:
+                            report(min(.999, int(times[-1]) / (duration_ms * 1000)))
+            return proc.returncode
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def mux_subtitles(original, subtitle, target, language, burn, duration_ms=0, report=lambda _: None):
     ff = _ffmpeg()
     if burn:
         # libass takes the path inside a filter argument: use a plain name in cwd.
         with tempfile.TemporaryDirectory() as temp:
             extension = Path(subtitle).suffix
             shutil.copy(subtitle, Path(temp) / ("subs" + extension))
-            style = "scale=iw*sar:ih,setsar=1,ass=subs.ass" if extension == ".ass" else "subtitles=subs.srt"
-            first =subprocess.run([ff, "-nostdin", "-y", "-v", "error", "-i", str(original), "-vf", style,
-                                    "-c:v", "h264_videotoolbox", "-b:v", "6M", "-c:a", "aac", "-b:a", "192k", str(target)],
-                                   capture_output=True, cwd=temp, timeout=7200)
-            if first.returncode != 0:
-                _run([ff, "-nostdin", "-y", "-v", "error", "-i", str(original), "-vf", style,
-                      "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-c:a", "aac", str(target)], timeout=7200, cwd=temp)
-        return
+            style = CAPTION_SCALE + (",ass=subs.ass" if extension == ".ass" else ",subtitles=subs.srt")
+            base = [ff, "-nostdin", "-y", "-v", "error", "-i", str(original), "-vf", style]
+            audio = ["-c:a", "aac", "-b:a", "192k", str(target)]
+            for codec in (["-c:v", "h264_videotoolbox", "-b:v", "6M"],
+                          ["-c:v", "libx264", "-crf", "20", "-preset", "veryfast"]):
+                if _burn_video(base + codec + audio, temp, duration_ms, report) == 0:
+                    return
+            raise FileModeError("Не удалось встроить субтитры в видео.")
     base = [ff, "-nostdin", "-y", "-v", "error", "-i", str(original), "-i", str(subtitle),
             "-map", "0:v:0", "-map", "0:a?", "-map", "1:0", "-c:s", "mov_text",
             "-metadata:s:s:0", f"language={_iso639_2(language)}"]
@@ -776,9 +846,10 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
         if cache.is_file() and not cache.is_symlink():
             translated = json.loads(cache.read_bytes())["texts"]
         else:
-            translated = asyncio.run(translate(cues, job, backend, credentials, emit))
+            translated = asyncio.run(translate_in_order(cues, job, backend, credentials, emit, translate, cache))
             _write(cache, json.dumps({"backend": backend.get("provider", "") + "/" + backend.get("model", ""),
                                       "target": target, "texts": translated}, ensure_ascii=False))
+            cache.with_suffix(".partial").unlink(missing_ok=True)
         report["translation"] = {"provider": backend.get("provider"), "model": backend.get("model")}
         lines = [f"# Перевод · {LANGUAGE_NAMES.get(target.split('-')[0], target)}", "",
                  "Перевод по репликам. Время — от начала записи.", ""]
@@ -793,19 +864,21 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
         language_of = {"source": manifest.get("incoming_language") or "orig", "target": target}
         report["captions"] = {}
         subtitle_paths = {}
+        emit("file:subtitles", 0.0)
         for which in wanted:
             caption_rows = segments if which == "source" else caption_segments(cues, translated)
             subtitle_paths[which], report["captions"][which] = write_captions(
                 materials, caption_rows, language_of[which], size, job["subtitles"]["burn"], produced)
         if video and "dub" not in job["modes"]:
             # With "dub" the subtitles ride inside the dubbed video instead of a second mp4.
-            emit("file:subtitles", 0.5)
+            emit("file:subtitles", 0.05)
             which = wanted[-1]
             name = f"{stem} · субтитры {language_of[which]}.mp4"
             with tempfile.TemporaryDirectory(dir=work_root) as temp:
                 out = Path(temp) / "out.mp4"
                 mux_subtitles(original, subtitle_paths[which], out,
-                              language_of[which], job["subtitles"]["burn"])
+                              language_of[which], job["subtitles"]["burn"], manifest.get("duration_ms"),
+                              lambda f: emit("file:subtitles", .05 + .95 * f))
                 name = _publish_media(out, materials / name)
             produced.append(name)
         emit("file:subtitles", 1.0)
@@ -817,6 +890,7 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
             cloning = job["voice"]["provider"] in ("command", "auto") and bool(job["voice"].get("command"))
             references = speaker_references(folder, manifest, segments, work) if cloning else {}
             speak = synthesizer(job, speakers, references, credentials)
+            emit("file:dub", 0.0)
             clips = {}
             for index, cue in enumerate(cues):
                 clips[cue["id"]] = speak(translated[cue["id"]], cue["speaker_id"], work)
@@ -839,7 +913,8 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
                     alignment_state = align_dub(dub_segments, dub, target, work, aligner)
                     subtitle_path, caption_report = write_captions(materials, dub_segments, target, size, burn, produced)
                     report.setdefault("captions", {})["dub"] = dict(caption_report, alignment=alignment_state)
-                    mux_subtitles(out, subtitle_path, final, target, burn)
+                    mux_subtitles(out, subtitle_path, final, target, burn, manifest.get("duration_ms"),
+                                  lambda f: emit("file:dub", .9 + .1 * f))
                     if not final.is_file() or final.stat().st_size == 0:
                         raise FileModeError("Субтитры не добавились в видео.")
                     out = final
@@ -858,6 +933,8 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
                 report["dub"]["subtitles"] = subtitles_state
         emit("file:dub", 1.0)
 
+    report["job_sha256"] = _sha((folder / JOB_FILE).read_bytes())
+    report["transcript_sha256"] = _sha((folder / "transcript.json").read_bytes())
     report["files"] = produced
     _write(materials / ".file-modes.json", json.dumps(report, ensure_ascii=False, sort_keys=True, indent=1))
     return produced

@@ -52,11 +52,12 @@ enum StudioPreset:String,CaseIterable,Identifiable {
     var subtitles:Bool{self == .both || self == .captionsAndMyTranslation || self == .captionsOnly || self == .languageCopilot}
 }
 enum VoiceProfile:String,CaseIterable,Identifiable {
-    case accuracy, balanced, simultaneous, streaming, technical, streamingWS, controlledIncoming, gemini, qwen, palabra, palabraDelta2, soniox, pinch, byteplus, deepl, elevenNative
+    case ownVoice, accuracy, balanced, simultaneous, streaming, technical, streamingWS, controlledIncoming, gemini, qwen, palabra, palabraDelta2, soniox, pinch, byteplus, deepl, elevenNative
     var id:String{rawValue}
-    static var visibleChoices:[VoiceProfile]{[.accuracy,.technical,.simultaneous,.streamingWS,.pinch,.qwen,.soniox,.deepl,.byteplus,.elevenNative]}
-    var title:String{switch self{case .accuracy:return "Точность · GPT-Live";case .balanced:return "Баланс · быстрый вход";case .simultaneous:return "Быстрый · Realtime Translate";case .streaming:return "Потоковый каскад HTTP · 9/10";case .streamingWS:return "Потоковый каскад WS · 9/10";case .technical:return "Технический GPT-Live · рекомендуется";case .controlledIncoming:return "Контроль вопросов · входящий каскад";case .gemini:return "Gemini 3.5 Live Translate";case .qwen:return "Qwen 3.8 LiveTranslate";case .palabra:return "Palabra S2S";case .palabraDelta2:return "Palabra Delta2";case .soniox,.pinch,.byteplus,.deepl,.elevenNative:return ExpansionProvider(rawValue:rawValue)!.model}}
+    static var visibleChoices:[VoiceProfile]{[.accuracy,.technical,.simultaneous,.ownVoice,.streamingWS,.pinch,.qwen,.soniox,.deepl,.byteplus,.elevenNative]}
+    var title:String{switch self{case .ownVoice:return "ElevenLabs · свой голос";case .accuracy:return "Точность · GPT-Live";case .balanced:return "Баланс · быстрый вход";case .simultaneous:return "Быстрый · Realtime Translate";case .streaming:return "Потоковый каскад HTTP · 9/10";case .streamingWS:return "Потоковый каскад WS · 9/10";case .technical:return "Технический GPT-Live · рекомендуется";case .controlledIncoming:return "Контроль вопросов · входящий каскад";case .gemini:return "Gemini 3.5 Live Translate";case .qwen:return "Qwen 3.8 LiveTranslate";case .palabra:return "Palabra S2S";case .palabraDelta2:return "Palabra Delta2";case .soniox,.pinch,.byteplus,.deepl,.elevenNative:return ExpansionProvider(rawValue:rawValue)!.model}}
     var detail:String{switch self{
+    case .ownVoice:return "Scribe → GPT → ElevenLabs. Исходящий перевод своим голосом; Voice ID задаётся в настройках модели."
     case .soniox,.pinch,.byteplus,.deepl,.elevenNative:return ExpansionProvider(rawValue:rawValue)!.note+"; требуется проверка голоса и текста."
     case .accuracy:return "GPT-Live точный в обе стороны; 49/50 фактов, медиана первого PCM 5,87 с на четырёх тестах."
     case .balanced:return "Входящий Realtime Translate (43/50), исходящий точный GPT-Live (49/50). Раздельные результаты моделей, не оценка гибрида."
@@ -70,8 +71,8 @@ enum VoiceProfile:String,CaseIterable,Identifiable {
     case .streamingWS:return "Scribe v3 Live → потоковый GPT → Eleven v4 Turbo (WebSocket). 9/10 по смыслу, первый звук 6,53 с, хвост 3,04 с (медианы). Синтетический тест; при сбое нет автоматического повтора или перехода на HTTP."
     case .streaming:return "Scribe v3 Live → потоковый GPT → Eleven v4 Turbo (HTTP streaming). 9/10 по смыслу, первый звук 6,14 с, хвост 4,14 с (медианы). Синтетический тест; отдельные очереди."
     }}
-    var incoming:VoiceEngine{if let external=VoiceEngine(rawValue:rawValue),(external.external != nil || external.expansion != nil){return external};return (self == .streamingWS || self == .controlledIncoming) ? .streamingCascadeWS : self == .technical ? .liveTechnical : self == .streaming ? .streamingCascade : self == .accuracy ? .live : .translate}
-    var outgoing:VoiceEngine{if let external=VoiceEngine(rawValue:rawValue),(external.external != nil || external.expansion != nil){return external};return self == .streamingWS ? .streamingCascadeWS : (self == .technical || self == .controlledIncoming) ? .liveTechnical : self == .streaming ? .streamingCascade : self == .simultaneous ? .translate : .live}
+    var incoming:VoiceEngine{if self == .ownVoice{return .cascade};if let external=VoiceEngine(rawValue:rawValue),(external.external != nil || external.expansion != nil){return external};return (self == .streamingWS || self == .controlledIncoming) ? .streamingCascadeWS : self == .technical ? .liveTechnical : self == .streaming ? .streamingCascade : self == .accuracy ? .live : .translate}
+    var outgoing:VoiceEngine{if self == .ownVoice{return .cascade};if let external=VoiceEngine(rawValue:rawValue),(external.external != nil || external.expansion != nil){return external};return self == .streamingWS ? .streamingCascadeWS : (self == .technical || self == .controlledIncoming) ? .liveTechnical : self == .streaming ? .streamingCascade : self == .simultaneous ? .translate : .live}
 }
 enum CaptureQueuePolicy{
     static let maxCloudAge=1.25

@@ -238,7 +238,7 @@ class ProcessorRunner:
         self.order = self._order()
 
     @classmethod
-    def from_config(cls, config_path: str | Path, *, credentials=None, validators=None, progress=None, additional_specs=(), handlers=None, schemas=None):
+    def from_config(cls, config_path: str | Path, *, credentials=None, validators=None, progress=None, additional_specs=(), handlers=None, schemas=None, include_configured_processors=True):
         path = Path(config_path)
         data = _read_json(path)
         if not isinstance(data, dict) or set(data) - {"schema_version", "default_backend", "backends", "processors"} or data.get("schema_version") != 1:
@@ -251,7 +251,9 @@ class ProcessorRunner:
         default = data.get("default_backend")
         if default is not None and (not isinstance(default, str) or default not in backends):
             raise ProcessorError("invalid_default_backend")
-        specs = list(additional_specs) + [ProcessorSpec.load(_relative(path.parent, item)) for item in locations]
+        specs = list(additional_specs)
+        if include_configured_processors:
+            specs += [ProcessorSpec.load(_relative(path.parent, item)) for item in locations]
         return cls(specs, backends, default, credentials=credentials, validators=validators, progress=progress, handlers=handlers, schemas=schemas)
 
     def _order(self) -> list[str]:

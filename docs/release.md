@@ -7,7 +7,25 @@ notarized public installer. Local builds/packages use ad-hoc signing. Offline
 tests and synthetic UI fixtures do not certify a real call, every provider,
 installation on a clean Mac or experimental native-driver acceptance.
 
-## Verification snapshot — 2026-12-11
+## Consolidated candidate — 2026-12-20
+
+Metaxy 0.15.1 (140) combines immutable call transcripts and optional language
+practice, compact same-speaker paragraphs, local Silero VAD for delayed original
+audio, the smaller service Python bundle, credential/backend lifecycle fixes,
+held ElevenLabs own-voice completion and the completed file-processing fixes.
+User-managed ASR tools can remain outside the compact application bundle.
+The independent experimental-driver work is excluded from this candidate.
+
+This exact candidate passed `make verify`, `make build` and `make test`: 12,249
+native checks, 250 Python tests (one skipped), and 32 infrastructure checks.
+Isolated native UI fixtures passed 26 call/transcript checks, 31 file-page
+checks and credential expiry set/clear/status checks. The compact bundle
+resolved an existing external Whisper/sherpa runtime and local ASR model.
+The source and signed app build-input manifests matched.
+Real provider, live-call, remote-party audio, device and clean-Mac checks have not
+been repeated for this version. Earlier checks below remain historical evidence.
+
+## Earlier verification snapshot — 2026-12-11
 
 Build 128 combines the file-processing fixes from 127, the current Orbiz/caption
 material and white English captures, the faster 16-second guided tour, and the

@@ -2,12 +2,12 @@
 set -euo pipefail
 cd "${0:A:h}"
 export LC_ALL=C
-version=0.15.0
-build_number=134
-resources=(Resources/drop-on.wav Resources/drop-off.wav Resources/Monologue-ru.pcm Resources/Metaxy.icns Resources/Metaxy-Black.icns Resources/Orbit.svg Resources/Orbit-Blue.svg Resources/SwitchSmoke.wav Resources/ProviderSmoke-ru.pcm Resources/ProviderSmoke-en.pcm Resources/Localizations.json Resources/TestAudioProvenance.json)
+version=0.15.1
+build_number=140
+resources=(Resources/drop-on.wav Resources/drop-off.wav Resources/Monologue-ru.pcm Resources/Metaxy.icns Resources/Metaxy-Black.icns Resources/Orbit.svg Resources/Orbit-Blue.svg Resources/SwitchSmoke.wav Resources/ProviderSmoke-ru.pcm Resources/ProviderSmoke-en.pcm Resources/Localizations.json Resources/TestAudioProvenance.json Resources/SileroVAD.json Resources/SileroVAD-LICENSE.txt)
 localized_resources=(Resources/*.lproj/InfoPlist.strings)
 transcriber=(Transcriber/*.py Transcriber/processors/*/*.json Transcriber/processors/*/*.txt)
-inputs=(build.sh package-release.sh prepare-ui-qa.sh ../LICENSE ../THIRD_PARTY_NOTICES.md ../scripts/prepare_transcriber_runtime.py ../scripts/assemble_runtime.py ../scripts/runtime_validation.py ../scripts/runtime-lock.json Tools/generate-orbit-icon.sh Tools/GenerateOrbitIcon.swift Sources/*.swift "${resources[@]}" "${localized_resources[@]}" "${transcriber[@]}")
+inputs=(Resources/SileroVAD.mlmodel build.sh package-release.sh prepare-ui-qa.sh ../LICENSE ../THIRD_PARTY_NOTICES.md ../scripts/prepare_transcriber_runtime.py ../scripts/assemble_runtime.py ../scripts/runtime_validation.py ../scripts/runtime-lock.json Tools/generate-orbit-icon.sh Tools/GenerateOrbitIcon.swift Sources/*.swift "${resources[@]}" "${localized_resources[@]}" "${transcriber[@]}")
 case "${1:-}" in
   --version) print -r -- "$version"; exit 0 ;;
   --build-number) print -r -- "$build_number"; exit 0 ;;
@@ -32,6 +32,8 @@ mkdir -p "$module_cache"
 swiftc -swift-version 5 -O -j "${VOICE_LAB_BUILD_JOBS:-2}" -module-cache-path "$module_cache" -target arm64-apple-macosx15.0 \
   Sources/*.swift \
   -o "$APP/Contents/MacOS/LiveCallTranslator"
+# Exercise the same compact executable that will be signed and distributed.
+strip -x "$APP/Contents/MacOS/LiveCallTranslator"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -53,6 +55,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+xcrun coremlcompiler compile Resources/SileroVAD.mlmodel "$APP/Contents/Resources"
 cp -- "${resources[@]}" "$APP/Contents/Resources/"
 cp -- ../LICENSE ../THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
 for source in "${localized_resources[@]}"; do

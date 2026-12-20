@@ -86,9 +86,9 @@ struct ProviderSessionFailure: LocalizedError {
             let error = event["error"] as? [String: Any] ?? [:]
             let type = error["type"] as? String
             let code = error["code"] as? String ?? ""
-            let terminal: Set<String> = ["insufficient_quota", "invalid_api_key", "authentication_error", "permission_denied", "billing_hard_limit_reached", "content_policy_violation"]
+            let terminal: Set<String> = ["insufficient_quota", "invalid_api_key", "authentication_error", "permission_denied", "billing_hard_limit_reached", "content_policy_violation", "billing_not_active", "account_deactivated", "payment_required", "insufficient_permissions", "missing_scope", "credit_balance_exhausted", "organization_usage_limit_exceeded", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "api_key_spend_limit_exceeded"]
             let retry = type == "server_error" && !terminal.contains(code)
-            return .init(message: Wire.error(event), recovery: retry ? .transientNetwork : .none, diagnostic: .providerRejected)
+            return .init(message: Wire.error(event), recovery: retry ? .transientNetwork : .none, diagnostic: .providerRejected, underlyingError: CallError(Wire.error(event), providerCode: code.isEmpty ? type : code))
         default: return nil
         }
     }

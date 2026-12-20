@@ -15,6 +15,7 @@ struct TranscriptHQConfiguration: Sendable {
     var diarization = DiarizationConfiguration()
     /// LLM review of disputed speakers and words (algorithmic attribution always runs).
     var reconcile = true
+    var callProcessing = false
     static func configured(environment: [String: String] = ProcessInfo.processInfo.environment,
                            defaults: UserDefaults = .standard) throws -> Self {
         func value(_ key: String) -> String? { environment[key] ?? defaults.string(forKey: key) }
@@ -53,9 +54,6 @@ struct TranscriptHQConfiguration: Sendable {
             configuration.stt?.model = model
             configuration.stt?.locale = configuration.language
         }
-        if configuration.stt?.adapter == .appleSpeech, configuration.stt?.locale == "auto" {
-            configuration.stt?.locale = defaults.string(forKey: "target") ?? "ru"
-        }
         try configuration.validate()
         return configuration
     }
@@ -73,16 +71,30 @@ struct TranscriptHQConfiguration: Sendable {
             + (model.map { ["--model", $0.path] } ?? [])
             + (processors.map { ["--voicelab-processor-config", $0.path] } ?? [])
     }
+    /// Call originals use local Whisper and the selected diarization adapter. Translation targets are irrelevant.
+    func forCall() -> Self {
+        var copy = self
+        copy.stt = STTConfiguration(connectionID: stt?.connectionID ?? UUID(), adapter: .whisperCLI,
+            model: model?.path ?? (stt?.adapter == .whisperCLI ? stt!.model : "auto"),
+            locale: language, incomingLocale: language, timeoutSeconds: 3600)
+        copy.callProcessing = true
+        copy.reconcile = false
+        return copy
+    }
     /// Imported files have their own language, independent of either call direction.
     func forFile(in folder: URL) throws -> Self {
         let job = folder.appendingPathComponent(FileJob.fileName)
-        guard FileManager.default.fileExists(atPath: job.path) else { return self }
+        guard FileManager.default.fileExists(atPath: job.path) else { return forCall() }
         let manifest = try TranscriptHQDocument.json(folder.appendingPathComponent("manifest.json")).0
         guard manifest["source"] as? String == "manual_import" else { return self }
         let object = try TranscriptHQDocument.json(job).0
         guard let source = object["source_language"] as? String else { return self }
         guard source == "auto" || FileTargetLanguage.all.contains(where: { $0.code == source }) else { throw CallError("Не выбран язык файла.") }
         var copy = self
+        if object["modes"] as? [String] == ["subtitles"],
+           (object["subtitles"] as? [String: Any])?["language"] as? String == "source" {
+            copy.processors = nil
+        }
         copy.language = source
         copy.stt?.locale = source
         copy.stt?.incomingLocale = source
@@ -100,11 +112,23 @@ struct TranscriptHQConfiguration: Sendable {
     /// snapshot beside its source preserves relative custom processor paths.
     func frozen() throws -> (Self, URL?) {
         guard let processors else { return (self, nil) }
-        let (_, data) = try TranscriptHQDocument.json(processors)
+        let data: Data
+        do { data = try TranscriptHQDocument.json(processors).1 }
+        catch {
+            guard callProcessing else { throw error }
+            var copy = self; copy.processors = nil
+            return (copy, nil)
+        }
         let snapshot = processors.deletingLastPathComponent().appendingPathComponent(".processing-" + UUID().uuidString + ".json")
-        try data.write(to: snapshot, options: .atomic)
-        do { try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: snapshot.path) }
-        catch { try? FileManager.default.removeItem(at: snapshot); throw error }
+        do {
+            try data.write(to: snapshot, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: snapshot.path)
+        } catch {
+            try? FileManager.default.removeItem(at: snapshot)
+            guard callProcessing else { throw error }
+            var copy = self; copy.processors = nil
+            return (copy, nil)
+        }
         var copy = self; copy.processors = snapshot
         return (copy, snapshot)
     }
@@ -132,42 +156,49 @@ struct TranscriptHQConfiguration: Sendable {
             environment.merge(try STTRuntime.environment(configuration: stt, credential: key, inherited: environment)) { _, new in new }
         }
         guard let processors else { return environment }
-        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: processors)) as? [String: Any]
-        guard let backends = object?["backends"] as? [String: [String: Any]] else { throw CallError("Некорректная конфигурация обработчиков.") }
-        // clean/review always use the configured default. Only automatic extras
-        // run in this CLI mode; merely saved/manual providers must not gain keys
-        // or block an otherwise local pipeline.
-        var configurations: [[String: Any]] = []
-        let defaultBackend = object?["default_backend"] as? String
-        func select(_ selection: Any?) {
-            if let inline = selection as? [String: Any] { configurations.append(inline); return }
-            let name = selection as? String ?? "default"
-            if let key = name == "default" ? defaultBackend : name, let backend = backends[key] { configurations.append(backend) }
-        }
-        select("default")
-        for path in object?["processors"] as? [String] ?? [] {
-            let root = processors.deletingLastPathComponent().resolvingSymlinksInPath()
-            let file = root.appendingPathComponent(path).resolvingSymlinksInPath()
-            guard file.path.hasPrefix(root.path + "/"),
-                  let spec = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else { throw CallError("Некорректная конфигурация обработчика.") }
-            guard spec["trigger"] as? String == "auto" else { continue }
-            if spec["command"] != nil {
-                if !allowsCloud { throw CallError("Обработка не запущена · WAV сохранены. Нет согласия на анализ внешним обработчиком.") }
-            } else { select(spec["backend"]) }
-        }
-        for backend in configurations where (backend["enabled"] as? Bool) != false {
-            let kind = backend["type"] as? String
-            let endpoint = (backend["base_url"] as? String).flatMap(URL.init(string:))
-            let local = kind == "local" && ["127.0.0.1", "localhost", "::1", "[::1]"].contains(endpoint?.host?.lowercased() ?? "")
-            guard allowsCloud || local else { throw CallError("Обработка не запущена · WAV сохранены. Нет согласия на анализ выбранным провайдером.") }
-            guard kind == "api" else { continue }
-            guard let provider = backend["provider"] as? String,
-                  !provider.isEmpty, provider.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == "_" }),
-                  let name = backend["credential_env"] as? String,
-                  name == "VOICE_LAB_LLM_KEY_" + provider.uppercased() else {
-                throw CallError("Некорректное имя ключа обработчика.")
+        do {
+            let object = try JSONSerialization.jsonObject(with: Data(contentsOf: processors)) as? [String: Any]
+            guard let backends = object?["backends"] as? [String: [String: Any]] else { throw CallError("Некорректная конфигурация обработчиков.") }
+            // Call learning uses only the default backend. Other automatic
+            // processors remain available to imported-file jobs.
+            var configurations: [[String: Any]] = []
+            let defaultBackend = object?["default_backend"] as? String
+            func select(_ selection: Any?) {
+                if let inline = selection as? [String: Any] { configurations.append(inline); return }
+                let name = selection as? String ?? "default"
+                if let key = name == "default" ? defaultBackend : name, let backend = backends[key] { configurations.append(backend) }
             }
-            if let key = credential(provider), !key.isEmpty { environment[name] = key }
+            select("default")
+            for path in (callProcessing ? [] : object?["processors"] as? [String] ?? []) {
+                let root = processors.deletingLastPathComponent().resolvingSymlinksInPath()
+                let file = root.appendingPathComponent(path).resolvingSymlinksInPath()
+                guard file.path.hasPrefix(root.path + "/"),
+                      let spec = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else { throw CallError("Некорректная конфигурация обработчика.") }
+                guard spec["trigger"] as? String == "auto" else { continue }
+                if spec["command"] != nil {
+                    if !allowsCloud { throw CallError("Обработка не запущена · WAV сохранены. Нет согласия на анализ внешним обработчиком.") }
+                } else { select(spec["backend"]) }
+            }
+            for backend in configurations where (backend["enabled"] as? Bool) != false {
+                let kind = backend["type"] as? String
+                let endpoint = (backend["base_url"] as? String).flatMap(URL.init(string:))
+                let local = kind == "local" && ["127.0.0.1", "localhost", "::1", "[::1]"].contains(endpoint?.host?.lowercased() ?? "")
+                guard allowsCloud || local else { throw CallError("Обработка не запущена · WAV сохранены. Нет согласия на анализ выбранным провайдером.") }
+                guard kind == "api" else { continue }
+                guard let provider = backend["provider"] as? String,
+                      !provider.isEmpty, provider.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == "_" }),
+                      let name = backend["credential_env"] as? String,
+                      name == "VOICE_LAB_LLM_KEY_" + provider.uppercased() else {
+                    throw CallError("Некорректное имя ключа обработчика.")
+                }
+                if let key = credential(provider), !key.isEmpty { environment[name] = key }
+            }
+        } catch {
+            guard callProcessing else { throw error }
+            // Optional learning must not block local call ASR or gain credentials
+            // when the selected external processor has no separate consent.
+            environment = environment.filter { !$0.key.hasPrefix("VOICE_LAB_LLM_KEY_") }
+            environment["METAXY_CALL_LEARNING"] = "0"
         }
         return environment
     }
@@ -187,6 +218,7 @@ struct TranscriptHQProgress: Equatable, Sendable {
     let status: String
     let fraction: Double
     var detail = ""
+    var stageFraction: Double?
     static func parse(_ data: Data, sessionID: UUID) -> Self? {
         guard let row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               row["event"] as? String == "voicelab_progress",
@@ -196,17 +228,20 @@ struct TranscriptHQProgress: Equatable, Sendable {
               let fraction = row["progress"] as? Double, fraction.isFinite, (0...1).contains(fraction),
               fraction != 1 || (stage == "complete" && status == "complete") else { return nil }
         let detail = (row["detail"] as? String).map { String($0.prefix(300)) } ?? ""
-        return Self(stage: stage, status: status, fraction: fraction, detail: detail)
+        let stageFraction = row["stage_fraction"] as? Double
+        if let stageFraction, !(0...1).contains(stageFraction) { return nil }
+        return Self(stage: stage, status: status, fraction: fraction, detail: detail, stageFraction: stageFraction)
     }
     var message: String {
         if stage.hasPrefix("diarization:") { return "Разделяем голоса и распознаём реплики" }
         switch stage {
-        case "complete": return "Текст и разбор готовы"
-        case "transcript-ready", "transcript-cached", "backend-probe": return "Готовим текст и разбор"
+        case "complete": return "Транскрипт готов"
+        case "transcript-ready", "transcript-cached", "backend-probe": return "Транскрипт готов · готовим дополнительные материалы"
         case "processor:reconcile": return "Сверяем голоса и спорные слова"
         case "align": return "Сопоставляем текст и голоса"
         case "processor:clean": return "Причесываем текст"
         case "processor:review": return "Готовим разбор"
+        case "processor:learning": return "Готовим разбор переводов"
         case "processors-failed": return "Транскрипт готов, разбор нет"
         case "busy": return "Эта запись уже обрабатывается"
         case "file:cues": return "Готовим реплики"
@@ -239,6 +274,7 @@ struct TranscriptHQDocument {
     var unresolvedSpeakers = 0
     /// Partial results that remain usable: diarization or reconcile did not finish.
     var warning = ""
+    var qualityStatus = ""
     var error = ""
     struct LiveText: Identifiable {
         let id: String
@@ -308,18 +344,45 @@ struct TranscriptHQDocument {
                   let segments = raw["segments"] as? [[String: Any]] else { throw CallError("Транскрипт принадлежит другой записи или повреждён.") }
             let rawSpeakers = raw["speakers"] as? [[String: Any]] ?? []
             var ids: [String] = []
+            var seenIDs = Set<String>()
             for segment in segments {
-                guard let id = segment["id"] as? String, !ids.contains(id),
+                guard let id = segment["id"] as? String, seenIDs.insert(id).inserted,
                       let start = segment["start_ms"] as? Double, start.isFinite, start >= 0,
                       let text = segment["text_raw"] as? String, let speaker = segment["speaker_id"] as? String else { throw CallError("Некорректные реплики транскрипта.") }
                 ids.append(id)
                 document.segments.append(.init(id: id, milliseconds: start, speaker: speakerName(speaker, speakers: rawSpeakers), raw: text, clean: text))
             }
             let rawHash = sha(bytes)
-            var warnings: [String] = []
+            let quality = raw["quality"] as? [String: Any] ?? [:]
+            document.qualityStatus = quality["status"] as? String ?? ""
+            var warnings = quality["issues"] as? [String] ?? []
             let diarization = ((raw["provenance"] as? [String: Any])?["diarization"] as? [String: [String: Any]] ?? [:]).values.compactMap { $0["status"] as? String }
             if diarization.contains("models_missing") { warnings.append("модели разделения голосов не найдены") }
             else if diarization.contains("failed") { warnings.append("голоса не разделены") }
+            if !FileManager.default.fileExists(atPath: session.appendingPathComponent(FileJob.fileName).path) {
+                // Calls show immutable ASR, even if an older clean/reconcile is
+                // still stored in the recording's processor history.
+                document.cleanStatus = ""
+                document.reconcileStatus = ""
+                document.reviewStatus = ""
+                if let (index, _) = try? json(session.appendingPathComponent("Материалы/.exports.json")),
+                   index["pipeline"] as? String == "call-v1",
+                   index["transcript_sha256"] as? String == rawHash,
+                   (index["session_id"] as? String).flatMap(UUID.init(uuidString:)) == sessionID,
+                   let hashes = index["files"] as? [String: String],
+                   let artifacts = index["context_artifacts"] as? [String: [String: String]],
+                   ["manifest.json", "live-text.jsonl"].allSatisfy({ name in
+                       let path = session.appendingPathComponent(name)
+                       if !FileManager.default.fileExists(atPath: path.path) { return artifacts[name] == nil }
+                       return (try? Data(contentsOf: path)).map { sha($0) == artifacts[name]?["sha256"] } ?? false
+                   }),
+                   let data = try? Data(contentsOf: session.appendingPathComponent("Материалы/Разбор переводов.md")),
+                   sha(data) == hashes["Разбор переводов.md"] {
+                    document.review = String(decoding: data, as: UTF8.self)
+                }
+                document.warning = warnings.joined(separator: " · ")
+                return document
+            }
             // The derived version after reconcile: every raw segment exactly once, in order.
             var base = segments, baseSpeakers = rawSpeakers, baseHash: String?
             do {
@@ -426,8 +489,42 @@ final class TranscriptHQ: ObservableObject {
         /// The dropped-file outputs were written for this attempt.
         var fileDone = false
         var attemptID = UUID()
+        var isFile = false
+        var fileName = ""
+        var phase = ""
+        var phaseStart = 0.0
+        var phaseBase = 0.0
+        var estimate = ""
+        mutating func updateEstimate(_ event: TranscriptHQProgress, now: Double) {
+            guard let value = event.stageFraction, value < 1 else {
+                phase = ""
+                estimate = ""
+                return
+            }
+            if phase != event.stage || value < phaseBase {
+                phase = event.stage
+                phaseStart = now
+                phaseBase = value
+                estimate = ""
+                return
+            }
+            let delta = value - phaseBase
+            guard delta > 0, now - phaseStart >= 2 else { return }
+            let seconds = (now - phaseStart) * (1 - value) / delta
+            guard seconds.isFinite, seconds < 864000 else { estimate = ""; return }
+            let remaining = max(1, Int(seconds.rounded()))
+            estimate = remaining >= 3600
+                ? String(format: "≈%d:%02d:%02d", remaining / 3600, remaining / 60 % 60, remaining % 60)
+                : String(format: "≈%d:%02d", remaining / 60, remaining % 60)
+        }
         var title: String {
-            complete || waitingForManual ? "Звонок записан" : failed ? (rawAvailable ? "Транскрипт готов, разбор нет" : "Транскрипт не готов") : "Готовим запись"
+            if isFile {
+                if failed { return "Ошибка обработки файла" }
+                if complete { return "Файл готов" }
+                if waitingForManual { return "Ожидает обработки" }
+                return "\(Int(fraction * 100))% · " + L10n.text(message)
+            }
+            return complete || waitingForManual ? "Звонок записан" : failed ? (rawAvailable ? "Транскрипт готов, разбор нет" : "Транскрипт не готов") : "Готовим запись"
         }
     }
     private struct Request {
@@ -437,7 +534,19 @@ final class TranscriptHQ: ObservableObject {
     }
     @Published private(set) var jobs: [UUID: Job] = [:]
     @Published private(set) var latestID: UUID?
-    var latest: Job? { latestID.flatMap { jobs[$0] } }
+    private var activeFile: UUID?
+    private var pendingFiles: [(Request, Bool)] = []
+    var latest: Job? { (activeFile ?? latestID).flatMap { jobs[$0] } }
+    var queuedCount: Int { pendingFiles.count }
+    var onQueuedFileFailure: ((Job) -> Void)?
+    private func advanceFile(_ id: UUID) {
+        guard activeFile == id else { return }
+        activeFile = nil
+        guard !pendingFiles.isEmpty else { return }
+        if let failed = jobs[id], failed.failed { onQueuedFileFailure?(failed) }
+        let (next, cloud) = pendingFiles.removeFirst()
+        start(next, allowsCloud: cloud)
+    }
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var requests: [UUID: Request] = [:]
     private let openDirectory: (URL) -> Bool
@@ -470,13 +579,14 @@ final class TranscriptHQ: ObservableObject {
     func canProcess(_ id: UUID) -> Bool {
         jobs[id]?.waitingForManual == true && tasks[id] == nil && requests[id]?.recording.complete == true
     }
-    func isProcessing(_ id: UUID) -> Bool { tasks[id] != nil }
+    func isProcessing(_ id: UUID) -> Bool {
+        activeFile == id || tasks[id] != nil || pendingFiles.contains { $0.0.recording.sessionID == id }
+    }
 
     /// Explicit import starts even when automatic processing is disabled.
     /// An existing running job is focused, never launched a second time.
     @discardableResult func processManually(_ recording: ClosedCallRecording) -> Bool {
-        latestID = recording.sessionID
-        guard tasks[recording.sessionID] == nil else { return false }
+        guard !isProcessing(recording.sessionID) else { return false }
         let request = requests[recording.sessionID] ?? Request(recording: recording, permitsExternalProcessing: true, fixture: syntheticFixture)
         requests[recording.sessionID] = request
         start(request, allowsCloud: true)
@@ -510,8 +620,21 @@ final class TranscriptHQ: ObservableObject {
     private func start(_ request: Request, allowsCloud: Bool) {
         let recording = request.recording
         let id = recording.sessionID
+        var initial = Job(id: id, directory: recording.directory)
+        if FileManager.default.fileExists(atPath: recording.directory.appendingPathComponent(FileJob.fileName).path) {
+            initial.isFile = true
+            let manifest = try? TranscriptHQDocument.json(recording.directory.appendingPathComponent("manifest.json")).0
+            initial.fileName = (manifest?["original_import"] as? [String: Any])?["name"] as? String ?? recording.directory.lastPathComponent
+            if activeFile != nil {
+                initial.message = "В очереди"
+                pendingFiles.append((request, allowsCloud))
+                jobs[id] = initial
+                return
+            }
+            activeFile = id
+        }
         latestID = id
-        jobs[id] = Job(id: id, directory: recording.directory)
+        jobs[id] = initial
         let attemptID = jobs[id]!.attemptID
         guard recording.complete else { fail(id, attemptID: attemptID, "Запись сохранена частично · автоматическая обработка не запущена"); return }
         var snapshot: URL?
@@ -537,18 +660,15 @@ final class TranscriptHQ: ObservableObject {
             process.standardInput = FileHandle.nullDevice
             // Consent validation and launch share this MainActor turn, with no
             // suspension where a revoked grant could be replaced by a snapshot.
+            TranscriptHQProcessSupervisor.prepare(process: process)
             try process.run()
+            let timeoutSeconds = jobs[id]?.isFile == true ? 86_400 : 3_600
             tasks[id] = Task { [weak self, snapshot] in
                 defer { if let snapshot { try? FileManager.default.removeItem(at: snapshot) } }
                 guard let self else { return }
-                let outcome = await Task.detached(priority: .utility) { [weak self] () -> (Int32, Bool) in
+                let worker = Task.detached(priority: .utility) { [weak self] () -> (Int32, Bool) in
                     var final = false, pending = Data(), oversized = false
-                    let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
-                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3_600, execute: timeout)
-                    defer { timeout.cancel() }
-                    while true {
-                        let data = pipe.fileHandleForReading.availableData
-                        if data.isEmpty { break }
+                    let status = await TranscriptHQProcessSupervisor.run(process: process, pipe: pipe, timeout: TimeInterval(timeoutSeconds)) { data in
                         pending.append(data)
                         while let end = pending.firstIndex(of: 10) {
                             let line = pending.prefix(upTo: end); pending.removeSubrange(...end)
@@ -560,9 +680,13 @@ final class TranscriptHQ: ObservableObject {
                         }
                         if pending.count > 65_536 { pending.removeAll(); oversized = true }
                     }
-                    process.waitUntilExit()
-                    return (process.terminationStatus, final)
-                }.value
+                    return (status, final)
+                }
+                let outcome = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
                 finish(id, attemptID: attemptID, exitCode: outcome.0, terminalComplete: outcome.1)
             }
         } catch {
@@ -574,17 +698,18 @@ final class TranscriptHQ: ObservableObject {
         guard var job = jobs[id], job.attemptID == attemptID else { return }
         job.rawAvailable = TranscriptHQDocument.read(session: job.directory, sessionID: id).error.isEmpty
         job.failed = true; job.message = message; jobs[id] = job
+        advanceFile(id)
     }
     func finish(_ id: UUID, attemptID: UUID, exitCode: Int32, terminalComplete: Bool) {
         guard var job = jobs[id], job.attemptID == attemptID, !job.complete, !job.failed else { return }
         let document = TranscriptHQDocument.read(session: job.directory, sessionID: id)
         job.rawAvailable = document.error.isEmpty
-        if exitCode == 0 && terminalComplete && job.rawAvailable && document.cleanAvailable && !document.review.isEmpty {
-            job.fraction = 1; job.complete = true; job.message = "Текст и разбор готовы"; job.warning = document.warning
-        } else if job.fileDone, exitCode != 3, job.rawAvailable, job.fileError.isEmpty {
+        if !job.isFile && exitCode == 0 && terminalComplete && job.rawAvailable {
+            job.fraction = 1; job.complete = true; job.message = document.warning.isEmpty ? "Транскрипт готов" : "Транскрипт готов · есть замечания"; job.warning = document.warning
+        } else if job.fileDone, [0, 2].contains(exitCode), job.rawAvailable, job.fileError.isEmpty {
             // A dropped file asked for its own outputs, not for the LLM review.
             job.fraction = 1; job.complete = true
-            job.warning = document.review.isEmpty ? TranscriptHQDocument.failureReason(session: job.directory, sessionID: id) : document.warning
+            job.warning = document.warning
         } else {
             job.failed = true; job.fraction = min(job.fraction, 0.99)
             job.message = exitCode == 3 ? "Эта запись уже обрабатывается" : job.rawAvailable
@@ -598,11 +723,16 @@ final class TranscriptHQ: ObservableObject {
         }
         // Retire this attempt before publishing its terminal, retryable state.
         tasks.removeValue(forKey: id); jobs[id] = job
+        advanceFile(id)
     }
     func receive(_ id: UUID, attemptID: UUID, progress: TranscriptHQProgress) {
         guard var job = jobs[id], job.attemptID == attemptID, !job.complete, !job.failed else { return }
         // A stdout success is provisional until exit status and durable files agree.
+        if job.isFile { job.updateEstimate(progress, now: ProcessInfo.processInfo.systemUptime) }
         job.fraction = max(job.fraction, min(0.99, progress.fraction)); job.message = progress.message
+        if ["transcript-ready", "transcript-cached"].contains(progress.stage) {
+            job.rawAvailable = TranscriptHQDocument.read(session: job.directory, sessionID: id).error.isEmpty
+        }
         if progress.stage == "file-failed" { job.fileError = progress.message }
         if progress.stage == "file-complete" { job.fileDone = true }
         jobs[id] = job
@@ -623,11 +753,21 @@ final class TranscriptHQ: ObservableObject {
                   let closed = manifest["complete"] as? Bool else { continue }
             let recording = ClosedCallRecording(sessionID: id, directory: folder, duration: (manifest["duration_ms"] as? Double ?? 0) / 1_000, complete: closed)
             let document = TranscriptHQDocument.read(session: folder, sessionID: id)
-            let ready = document.error.isEmpty && document.cleanAvailable && !document.review.isEmpty
             var job = Job(id: id, directory: folder)
+            let jobURL = folder.appendingPathComponent(FileJob.fileName)
+            job.isFile = FileManager.default.fileExists(atPath: jobURL.path)
+            job.fileName = (manifest["original_import"] as? [String: Any])?["name"] as? String ?? folder.lastPathComponent
+            let ready: Bool
+            if job.isFile {
+                job.fileDone = closed && document.error.isEmpty && FileJob.hasResult(in: folder, id: id, clean: document.cleanAvailable)
+                ready = job.fileDone
+            } else {
+                ready = document.error.isEmpty
+            }
             job.complete = ready; job.waitingForManual = closed && !ready; job.failed = !closed && !ready
             job.rawAvailable = document.error.isEmpty; job.fraction = ready ? 1 : 0; job.warning = ready ? document.warning : ""
-            job.message = ready ? "Текст и разбор готовы" : closed ? "Сохранено · можно запустить обработку" : "Незавершённая запись · доступна папка"
+            job.message = ready ? "Транскрипт готов" : closed ? "Сохранено · можно запустить обработку" : "Незавершённая запись · доступна папка"
+            if job.fileDone { job.message = "Готово · результат в папке «Материалы»" }
             jobs[id] = job; requests[id] = Request(recording: recording, permitsExternalProcessing: true, fixture: nil)
             if latestID == nil { latestID = id }
         }

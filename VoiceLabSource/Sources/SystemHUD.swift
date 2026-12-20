@@ -515,7 +515,16 @@ final class SystemHUD {
     var onVolume: ((Double, String) -> Void)?
     var visibleWindows: [NSWindow] { store.entries.compactMap { panels[$0.item.kind] } }
 
-    init() { onVolume = { [weak self] value, device in self?.showVolume(value, device: device) } }
+    private let rendersWindows: Bool
+    init(rendersWindows: Bool = true) {
+        self.rendersWindows = rendersWindows
+        onVolume = { [weak self] value, device in self?.showVolume(value, device: device) }
+    }
+    @discardableResult func performAction(_ kind: SystemHUDItem.Kind) -> Bool {
+        guard store.entries.contains(where: { $0.item.kind == kind }), let action = actions[kind] else { return false }
+        action()
+        return true
+    }
     func showVolume(_ value: Double, device: String) { show(.ownVolume(value, device: device)) }
     func refreshLanguage() { render() }
 
@@ -553,6 +562,7 @@ final class SystemHUD {
         }
     }
     private func render() {
+        guard rendersWindows else { return }
         let placement = SystemHUDPlacement(screen: NSScreen.main ?? NSScreen.screens.first)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let kinds = Set(store.entries.map { $0.item.kind })
@@ -629,6 +639,7 @@ final class SystemHUDSessionBridge {
     private var tracker: ActivityEventTracker
     private var observer: AnyCancellable?
     private var processingObserver: AnyCancellable?
+    private var lastQueuedCount = 0
     private var lastProcessing: TranscriptHQ.Job?
     private var scheduled = false
     private var lastClosedRecording: ClosedCallRecording?
@@ -640,6 +651,11 @@ final class SystemHUDSessionBridge {
         observer = vm.objectWillChange.sink { [weak self] in
             guard let self, !self.scheduled else { return }; self.scheduled = true
             DispatchQueue.main.async { [weak self] in self?.update() }
+        }
+        vm.transcriptHQ.onQueuedFileFailure = { [weak self] job in
+            self?.hud.show(.init(kind: .alert, title: job.title, subtitle: job.fileName, symbol: "exclamationmark",
+                                 tone: .warning, button: "Открыть", accessibilityDetails: job.message),
+                           action: { [weak self] in self?.hud.onOpenTranscript?(job.id) })
         }
         processingObserver = vm.transcriptHQ.objectWillChange.sink { [weak self] in
             guard let self, !self.scheduled else { return }; self.scheduled = true
@@ -675,10 +691,14 @@ final class SystemHUDSessionBridge {
             let minutes = max(1, Int(ceil(recording.duration / 60)))
             hud.show(.init(kind: .callEnd, title: recording.complete ? "Звонок записан · \(minutes) мин" : "Запись сохранена частично", subtitle: recording.complete ? "Запись готова к обработке" : "Проверь дорожки звонка", symbol: "doc.text", tone: recording.complete ? .success : .warning, button: recording.complete ? nil : "Открыть", showsProgress: false), action: { [weak hud] in hud?.onOpenTranscript?(recording.sessionID) })
         }
-        if let job = vm.transcriptHQ.latest, job != lastProcessing {
+        if let job = vm.transcriptHQ.latest, job != lastProcessing || lastQueuedCount != vm.transcriptHQ.queuedCount {
+            lastQueuedCount = vm.transcriptHQ.queuedCount
             lastProcessing = job
+            let runningFile = job.isFile && !job.complete && !job.failed && !job.waitingForManual
+            let queue = lastQueuedCount > 0 ? "+\(lastQueuedCount) · " : ""
+            let eta = job.estimate.isEmpty ? "" : job.estimate + " · "
             hud.show(.init(kind: .callEnd, title: job.title,
-                           subtitle: job.message, symbol: "doc.text", tone: job.failed ? .warning : .success,
+                           subtitle: runningFile ? eta + queue + job.fileName : job.message, symbol: "doc.text", tone: job.failed ? .warning : .success,
                            button: job.failed || job.waitingForManual ? "Открыть" : nil, progress: job.fraction,
                            showsProgress: !job.failed && !job.waitingForManual, persistent: !job.complete && !job.failed && !job.waitingForManual),
                      action: { [weak hud] in hud?.onOpenTranscript?(job.id) })

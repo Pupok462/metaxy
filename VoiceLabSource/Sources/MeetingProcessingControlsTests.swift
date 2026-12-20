@@ -171,7 +171,7 @@ print(json.dumps(out,ensure_ascii=False))
             let speech = segments.compactMap { $0["text"] as? String }.joined(separator: " ").lowercased()
             try check(speech.contains("programming") || speech.contains("backend"), "real speech was transcribed without an ASR fixture")
             try check(segments.allSatisfy { $0["speaker_id"] as? String != "self" }, "mixed import did not invent the owner's speaker identity")
-            for name in ["Транскрипт.md", "Итоги и речь.md", "Переводы.md"] {
+            for name in ["Транскрипт.md", "Разбор переводов.md", "Переводы.md"] {
                 try check(fm.fileExists(atPath: job.directory.appendingPathComponent("Материалы/" + name).path), "material exported: " + name)
             }
             try check(try MeetingRecordingImport.hash(source) == before && MeetingRecordingImport.hash(job.directory.appendingPathComponent("Исходник.wav")) == before, "input and preserved original hashes are unchanged")

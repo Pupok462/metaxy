@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.15.1 (140) — 2026-12-20
+
+- Discover user-managed local ASR tools outside the app, preserving Whisper call processing when updating to the compact service-only bundle.
+
+- Process calls as immutable Whisper transcripts plus optional language practice from saved translator text; skip LLM when translations are absent, keep model failures independent, retain configurable diarization, and omit call cleanup/reconciliation/general summaries.
+
+- Omit unrequested LLM-stage notices and unused uncertainty legends from transcript exports; retain notices for completed processing and actual failures.
+
+- Analyze delayed original audio with bundled local Silero VAD 6.2.1/CoreML; shorten only confirmed pause interiors, retain both word edges and preserve PCM when analysis is late, uncertain or unavailable. Keep ordinary microphone audio independent of inference.
+
+- Group adjacent same-speaker fragments into compact transcript paragraphs without VAD; preserve interruptions, overlaps, all words and detailed timing, and omit internal IDs from readable exports.
+
+- Reduce the model-free application size by stripping local executable symbols and omitting pip, build tools and IDLE/Tcl/Tk from newly assembled service Python runtimes; retain backend modules and component license notices.
+
+- Show explicit credential expiry dates with their source and last-check time; allow setting and clearing dates for voice and saved API connections.
+- Stop retrying structured authentication and budget denials, respect HTTP retry delays, roll back uncommitted credentials and prevent credential-bearing TTS redirects.
+- Bound file-job process cleanup, including cancellation and children that retain the output pipe.
+
+- Finish held ElevenLabs own-voice phrases after key release, including final recognition, translation and speech synthesis, while keeping the microphone capture ready.
+
+- Expose ElevenLabs own-voice translation with a locally saved outgoing Voice ID and the demo’s HTTP speech preset; keep incoming speech on the standard voice. Validate HTTP TTS separately from Dialogue WS.
+
+- Queue imported media, restore the wheel when processing starts and show progress with a per-stage time estimate in the HUD.
+- Process subtitle jobs directly from the transcript. Resume interrupted translation from completed batches and report FFmpeg burn-in progress.
+
 ## 0.15.0 (134) — 2026-12-13
 
 - Accept drops on the animated extension of Orbiz, including docked and expanded states.

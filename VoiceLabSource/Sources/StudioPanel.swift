@@ -1531,6 +1531,21 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
             .sink { [weak self] id in
                 self?.handlePostCallReview(id)
             }.store(in: &observers)
+        FileDropController.shared.onAccepted = { [weak self] in
+            guard let self else { return }
+            switch self.widgetPages.page {
+            case .videoFile, .videoProcessing, .voiceFile: break
+            default: return
+            }
+            if self.surface.hidden {
+                self.hiddenControlsRequested = false
+                self.layoutHiddenPanels()
+            } else {
+                self.surface.finishFileSelection(wasExpanded: self.fileWasExpanded)
+                self.layoutRemote(force: true)
+            }
+            self.fileWasExpanded = false
+        }
         widgetPages.$page.removeDuplicates().sink { [weak self] page in
             guard let self else { return }
             surface.deviceRoute = nil
@@ -1981,6 +1996,8 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
         return true
     }
 
+    private var fileWasExpanded = false
+
     private func openSettings(_ section: StudioSection, reviewID: UUID? = nil, explicit: Bool = true, guided: Bool = false) {
         if !guided, interceptFirstLaunchSettings(section) { return }
         guard !surface.hidden || explicit else { return }
@@ -2101,6 +2118,7 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
             host.dropFiles = { [weak self] files in
                 guard let self else { return false }
                 guard FileDropController.shared.prepare(files, hq: self.vm.transcriptHQ) else { return false }
+                self.fileWasExpanded = self.surface.expanded
                 self.endMediaDrag()
                 // The mode choice is a settings page on the same glass as every other panel.
                 let file = FileDropController.shared.file

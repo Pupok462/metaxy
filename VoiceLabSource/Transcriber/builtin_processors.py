@@ -1,4 +1,4 @@
-"""Mandatory, versioned VoiceLab processors: reconcile, clean and review.
+"""Optional, versioned VoiceLab processors: reconcile, clean and review.
 
 `reconcile` reviews disputed speakers and words; `clean` reads its validated
 derived version (or the raw transcript when reconcile is unavailable) and may
@@ -109,8 +109,80 @@ def build_runner(config_path=None, *, dictionary="", review_prompt="", credentia
 
 
 async def run_chain(session, *, config_path=None, dictionary="", review_prompt="", emit=lambda value: None,
-                    session_id, run_id, file_aligner=None):
+                    session_id, run_id, file_aligner=None, call=False):
     """One global progress terminal, after every automatic processor completes."""
+    if call:
+        from call_learning import run
+        return await run(session, config_path=config_path, emit=emit, session_id=session_id, run_id=run_id)
+    import file_modes
+    from meeting_exports import publish
+    file_job = (Path(session) / "file-job.json").is_file()
+    processor_share = .05 if file_job else .4
+    results = []
+    current = .6
+    try:
+        job = file_modes.read_job(session)
+        if file_job and job is None:
+            raise file_modes.FileModeError("Задание обработки файла повреждено.")
+        # Subtitles use ASR timestamps directly. Never send a two-hour transcript
+        # to a meeting model, or probe it for a source-only subtitle job.
+        captions_only = bool(job and "subtitles" in job["modes"] and "dub" not in job["modes"])
+        if not captions_only:
+            results = await run_meeting(session, config_path, dictionary, review_prompt, session_id, run_id,
+                                        emit, processor_share)
+            current += processor_share * sum(r.status == "complete" for r in results) / max(1, len(results))
+        publish(session, results, captions_only=captions_only)
+        if job and not job["modes"] and not any(r.processor_id == "clean" and r.status == "complete" for r in results):
+            raise file_modes.FileModeError("Обработка текста не завершена. Проверь подключение для обработки текста и повтори.")
+
+        ranges = {"file:cues": (.65, .65), "file:translate": (.65, .85),
+                  "file:subtitles": (.85, .90), "file:dub": (.90, .99)}
+        if job:
+            modes = job["modes"]
+            translates = "translate" in modes or "dub" in modes or (
+                "subtitles" in modes and job["subtitles"]["language"] != "source")
+            begin = .60 if captions_only else .65
+            end = .82 if "dub" in modes or "subtitles" in modes else .99
+            ranges["file:cues"] = (begin, begin)
+            ranges["file:translate"] = (begin, end)
+            ranges["file:subtitles"] = (end if translates else begin, .84 if "dub" in modes else .99)
+            ranges["file:dub"] = (.84 if "subtitles" in modes else end, .99)
+        def file_progress(stage, fraction):
+            nonlocal current
+            start, end = ranges[stage]
+            current = max(current, start + (end - start) * fraction)
+            emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id, "stage": stage,
+                  "progress": current, "stage_fraction": fraction, "status": "running"})
+        # Own thread: file_modes drives its own event loop for the translation backend.
+        produced = await asyncio.to_thread(file_modes.run, session, processor_config=config_path, emit=file_progress,
+                                          aligner=file_aligner)
+    except Exception as exc:
+        if not file_job and not isinstance(exc, file_modes.FileModeError):
+            emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id,
+                  "stage": "complete", "progress": 1, "status": "complete",
+                  "detail": "Транскрипт готов; дополнительные материалы не созданы: " + type(exc).__name__})
+            from processor_runner import RunResult
+            return list(results) + [RunResult("postprocessing", run_id, "error", Path(session), {},
+                                             error={"detail": type(exc).__name__})]
+        detail = str(exc) if isinstance(exc, file_modes.FileModeError) else "Обработка файла не выполнена (" + type(exc).__name__ + ")."
+        print("Metaxy file modes failed: " + detail, file=sys.stderr, flush=True)
+        emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id,
+              "stage": "file-failed", "progress": current, "status": "error", "detail": detail})
+        from processor_runner import RunResult
+        return list(results) + [RunResult("file-modes", run_id, "error", Path(session), {}, error={"detail": detail})]
+    successful = not file_job or all(r.status == "complete" for r in results)
+    if file_job or produced:
+        # The requested file outputs are independent of optional review.
+        emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id,
+              "stage": "file-complete", "progress": .99, "status": "running"})
+    emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id,
+          "stage": "complete" if successful else "processors-failed",
+          "progress": 1 if successful else .99 if file_job else min(.99, current),
+          "status": "complete" if successful else "error"})
+    return results
+
+
+async def run_meeting(session, config_path, dictionary, review_prompt, session_id, run_id, emit, processor_share):
     completed = set()
     runner = build_runner(config_path, dictionary=dictionary, review_prompt=review_prompt)
     total = sum(spec.trigger == "auto" for spec in runner.specs.values())
@@ -118,7 +190,7 @@ async def run_chain(session, *, config_path=None, dictionary="", review_prompt="
         if event["status"] == "complete":
             completed.add(event["processor_id"])
         # Even the last child reports running: only the final aggregate owns 1.
-        fraction = min(.99, .6 + .4 * len(completed) / total)
+        fraction = min(.99, .6 + processor_share * len(completed) / total)
         emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id,
               "stage": "processor:" + event["processor_id"], "progress": fraction,
               "status": "running", "processor_status": event["status"]})
@@ -126,36 +198,4 @@ async def run_chain(session, *, config_path=None, dictionary="", review_prompt="
     probes = await runner.probe([name for name in runner.order if runner.specs[name].trigger == "auto"])
     emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id,
           "stage": "backend-probe", "progress": .6, "status": "running", "backends": probes})
-    results = await runner.run_auto(session)
-    successful = all(result.status == "complete" for result in results)
-    from meeting_exports import publish
-    publish(session, results)
-    # Dropped files: translation, subtitles and dubbing over the finished transcript.
-    import file_modes
-    def file_progress(stage, fraction):
-        emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id, "stage": stage,
-              "progress": min(.99, .9 + .09 * fraction), "status": "running"})
-    file_job = (Path(session) / "file-job.json").is_file()
-    try:
-        if file_job and not any(result.processor_id == "clean" and result.status == "complete" for result in results):
-            raise file_modes.FileModeError("Обработка текста не завершена. Проверь подключение для обработки текста и повтори.")
-        # Own thread: file_modes drives its own event loop for the translation backend.
-        produced = await asyncio.to_thread(file_modes.run, session, processor_config=config_path, emit=file_progress,
-                                          aligner=file_aligner)
-    except Exception as exc:  # the transcript and its materials stay published
-        detail = str(exc) if isinstance(exc, file_modes.FileModeError) else "Обработка файла не выполнена (" + type(exc).__name__ + ")."
-        print("Metaxy file modes failed: " + detail, file=sys.stderr, flush=True)
-        emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id,
-              "stage": "file-failed", "progress": .99, "status": "error", "detail": detail})
-        from processor_runner import RunResult
-        return list(results) + [RunResult("file-modes", run_id, "error", Path(session), {}, error={"detail": detail})]
-    if file_job or produced:
-        # Every file includes a verified cleaned transcript. An optional review
-        # does not block the file, including a transcript-only job.
-        emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id,
-              "stage": "file-complete", "progress": .99, "status": "running"})
-    emit({"event": "voicelab_progress", "session_id": session_id, "run_id": run_id,
-          "stage": "complete" if successful else "processors-failed",
-          "progress": 1 if successful else min(.99, .6 + .4 * len(completed) / total),
-          "status": "complete" if successful else "error"})
-    return results
+    return await runner.run_auto(session)

@@ -70,8 +70,10 @@ make status
 make test
 ```
 
-Source builds exclude models unless an ASR runtime is explicitly supplied. For the standard app
-and driver package with portable Python, use `bash install.sh --prepare-only`;
+Source builds include the small, pinned Silero VAD model for original-audio
+catch-up; see [the audio architecture](original-audio-vad.md). ASR models remain
+excluded unless an ASR runtime is explicitly supplied. For the standard app and
+driver package with portable Python, use `bash install.sh --prepare-only`;
 it keeps the running app intact and downloads no models.
 For a custom runtime, follow [setup](getting-started.md#local-transcription) and
 test it separately. UI fixtures

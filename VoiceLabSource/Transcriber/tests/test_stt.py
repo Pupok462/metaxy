@@ -99,6 +99,22 @@ class STTTests(unittest.TestCase):
         finally:
             backend.close()
 
+    def test_service_only_update_keeps_external_asr_and_explicit_override(self):
+        bundled, existing = self.root / 'service-only', self.root / 'user-asr'
+        bundled.mkdir(); existing.mkdir()
+        (bundled / 'python').mkdir()
+        tool = existing / 'whisper-server-darwin-arm64'
+        tool.write_text('#!/bin/sh\nexit 0\n'); tool.chmod(0o700)
+        roots = [str(bundled), str(existing)]
+        self.assertEqual(transcribe.default_runtime_location(roots, {}), str(existing))
+        override = str(self.root / 'explicit-missing-runtime')
+        self.assertEqual(transcribe.default_runtime_location(roots, {'VOICE_LAB_ASR_RUNTIME': override}), override)
+        bundled_tool = bundled / tool.name
+        bundled_tool.write_bytes(tool.read_bytes()); bundled_tool.chmod(0o700)
+        self.assertEqual(transcribe.default_runtime_location(roots, {}), str(bundled))
+        bundled_tool.chmod(0o600); tool.chmod(0o600)
+        self.assertEqual(transcribe.default_runtime_location(roots, {}), str(bundled))
+
     def test_default_model_discovery_accepts_turbo_only_in_existing_storage(self):
         bundled, existing = self.root / 'bundled', self.root / 'existing'
         bundled.mkdir(); existing.mkdir()

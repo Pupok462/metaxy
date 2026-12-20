@@ -103,6 +103,45 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn(lock['url'], script)
         self.assertIn(lock['sha256'], script)
 
+    def test_service_python_keeps_backend_and_component_notices(self):
+        removed = {
+            'lib/python3.12/site-packages/pip/__init__.py': 'package manager',
+            'lib/python3.12/site-packages/pip-1.dist-info/licenses/LICENSE.txt': 'pip license',
+            'lib/python3.12/ensurepip/__init__.py': 'package installer',
+            'lib/python3.12/idlelib/idle.py': 'editor',
+            'lib/python3.12/tkinter/__init__.py': 'GUI',
+            'lib/python3.12/lib-dynload/_tkinter.cpython-312-darwin.so': 'GUI extension',
+            'lib/libtcl9.0.dylib': 'GUI library',
+            'lib/tcl9.0/license.terms': 'Tcl license',
+            'include/python3.12/Python.h': 'build header',
+            'lib/libpython3.12.a': 'static build library',
+        }
+        kept = {
+            'lib/python3.12/ssl.py': 'TLS',
+            'lib/python3.12/asyncio/__init__.py': 'async backend',
+            'lib/python3.12/lib-dynload/_sqlite3.cpython-312-darwin.so': 'database',
+            'lib/python3.12/site-packages/custom_provider/__init__.py': 'custom provider',
+        }
+        for name, contents in {**removed, **kept}.items():
+            path = self.root / 'python' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents)
+        outside = self.root / 'user-python'
+        outside.write_text('user-managed executable')
+        (self.root / 'python/bin/pip3').symlink_to(outside)
+        assembly.prune_python(self.root)
+        assembly.prune_python(self.root)  # No second-pass removal of saved notices.
+        for name in removed:
+            self.assertFalse((self.root / 'python' / name).exists(), name)
+        for name, contents in kept.items():
+            self.assertEqual((self.root / 'python' / name).read_text(), contents)
+        for name in ('lib/python3.12/site-packages/pip-1.dist-info/licenses/LICENSE.txt',
+                     'lib/tcl9.0/license.terms'):
+            self.assertEqual((self.root / 'python/licenses/omitted-components' / name).read_text(), removed[name])
+        self.assertTrue((self.root / 'python/lib/python3.12/LICENSE.txt').is_file())
+        self.assertFalse((self.root / 'python/bin/pip3').is_symlink())
+        self.assertEqual(outside.read_text(), 'user-managed executable')
+
     def test_active_app_is_only_inspected(self):
         with patch.object(install_macos.subprocess, 'check_output', return_value=' 123 /Applications/Metaxy.app/Contents/MacOS/LiveCallTranslator\n 456 /bin/zsh\n'):
             self.assertEqual(len(install_macos.active_apps()), 1)

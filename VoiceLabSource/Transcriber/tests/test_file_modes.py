@@ -1,6 +1,8 @@
 """Dropped-file modes: cues, subtitles, translation contract, dub placement and mixing."""
 import array
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,6 +22,66 @@ def require_ffmpeg(test):
 
 def tone(seconds, rate=fm.RATE, value=4000):
     return array.array("h", [value if (i // 40) % 2 else -value for i in range(int(seconds * rate))])
+
+
+class SpeechHTTPTests(unittest.TestCase):
+    def setUp(self):
+        self.received = []
+        received = self.received
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                received.append((self.path, dict(self.headers)))
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                if self.path in ("/redirect/302", "/redirect/307"):
+                    self.send_response(int(self.path.rsplit("/", 1)[1]))
+                    self.send_header("Location", self.server.redirect_url)
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"synthetic-audio")
+
+            def do_GET(self):
+                received.append((self.path, dict(self.headers)))
+                self.send_response(200)
+                self.end_headers()
+
+        self.servers = [ThreadingHTTPServer(("127.0.0.1", 0), Handler) for _ in range(2)]
+        self.servers[0].redirect_url = f"http://127.0.0.1:{self.servers[1].server_port}/destination"
+        self.threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in self.servers]
+        for thread in self.threads:
+            thread.start()
+        self.base = f"http://127.0.0.1:{self.servers[0].server_port}"
+
+    def tearDown(self):
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+        for thread in self.threads:
+            thread.join()
+
+    def test_successful_post_returns_audio(self):
+        result = fm._post(self.base + "/ok", {"text": "fixture"}, {"Authorization": "Bearer synthetic"})
+        self.assertEqual(result, b"synthetic-audio")
+        self.assertEqual([path for path, _ in self.received], ["/ok"])
+
+    def test_oversized_speech_response_fails(self):
+        with patch.object(fm, "_MAX_TTS_RESPONSE_BYTES", 8):
+            with self.assertRaises(fm.FileModeError):
+                fm._post(self.base + "/ok", {"text": "fixture"}, {})
+
+    def test_redirect_does_not_forward_credentials(self):
+        for status in (302, 307):
+            for header in ("Authorization", "xi-api-key"):
+              with self.subTest(status=status, header=header):
+                self.received.clear()
+                with self.assertRaises(fm.FileModeError):
+                    fm._post(self.base + f"/redirect/{status}", {"text": "fixture"}, {header: "synthetic-secret"})
+                self.assertEqual([path for path, _ in self.received], [f"/redirect/{status}"])
 
 
 class CueTests(unittest.TestCase):
@@ -81,6 +143,22 @@ class CueTests(unittest.TestCase):
 
 class TranslationContractTests(unittest.TestCase):
     source = "Проверка диктовки. Завтра обсудим план."
+
+    def test_resume_after_interrupted_translation(self):
+        import asyncio
+        cues = [{"id": str(i)} for i in range(35)]
+        batches = []
+        async def translate(batch, *args):
+            batches.append(batch[0]["id"])
+            if len(batches) == 2:
+                raise fm.FileModeError("interrupted")
+            return {cue["id"]: "done" for cue in batch}
+        with tempfile.TemporaryDirectory() as folder:
+            args = (cues, {}, {}, None, lambda *_: None, translate, Path(folder) / "cache.json")
+            with self.assertRaises(fm.FileModeError):
+                asyncio.run(fm.translate_in_order(*args))
+            self.assertEqual(len(asyncio.run(fm.translate_in_order(*args))), 35)
+            self.assertEqual(batches, ["0", "16", "16", "32"])
 
     def test_preserves_opening_and_remaining_translation(self):
         answer = {"parts": [{"source": "Проверка диктовки.", "translation": "Dictation check."},
@@ -214,9 +292,9 @@ class RunTests(unittest.TestCase):
     def test_multivoice_dub_muxes_subtitles_into_dubbed_video(self):
         self.job(modes=["translate", "dub"], target_language="en", subtitles={"language": "target", "burn": True})
         real, calls = fm.mux_subtitles, []
-        def spy(original, subtitle, target, language, burn):
+        def spy(original, subtitle, target, language, burn, *args):
             calls.append((Path(original).name, Path(subtitle).name, language, burn))
-            return real(original, subtitle, target, language, burn)
+            return real(original, subtitle, target, language, burn, *args)
         fm.mux_subtitles = spy
         self.addCleanup(setattr, fm, "mux_subtitles", real)
         produced = self.run_job()
@@ -246,6 +324,15 @@ class RunTests(unittest.TestCase):
         srt = (materials / "Субтитры.en.srt").read_text()
         self.assertIn("00:00:00,100 --> 00:00:00,400", srt)
         self.assertIn("00:00:02,200 --> 00:00:02,600", srt)
+
+    def test_burn_anamorphic_video_uses_even_display_width(self):
+        original = self.root / "original.mp4"
+        subprocess.run([fm._ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "color=s=1280x720:r=2:d=1", "-vf", "setsar=27/26", "-c:v", "libx264", str(original)], check=True)
+        self.assertEqual(fm.video_size(original), (1330, 720))
+        self.job(modes=["subtitles"], subtitles={"language": "source", "burn": True})
+        name = next(n for n in self.run_job() if n.endswith(".mp4"))
+        self.assertEqual(fm.video_size(self.root / "Материалы" / name), (1330, 720))
 
     def test_source_burn_uses_short_measured_captions(self):
         self.job(modes=["subtitles"], subtitles={"language": "source", "burn": True})

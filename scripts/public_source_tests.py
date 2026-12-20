@@ -21,7 +21,8 @@ class LocalResearchBoundaryTests(unittest.TestCase):
         required = patch.object(public_source, 'REQUIRED', ('.gitignore',))
         driver = patch.object(public_source, 'DRIVER_FILES', ())
         audio = patch.object(public_source, 'check_audio', return_value=[])
-        for item in (required, driver, audio):
+        vad = patch.object(public_source, 'check_vad', return_value=[])
+        for item in (required, driver, audio, vad):
             item.start()
             self.addCleanup(item.stop)
 
@@ -152,5 +153,23 @@ class ApplicationSourceTests(unittest.TestCase):
         self.manifest_mock.return_value = self.manifest.read_text() + '0' * 64 + '  Sources/New.swift\n'
         with self.assertRaisesRegex(ValueError, 'rebuild first'):
             package_installer.application_source(self.app, self.output, '1.0', '1')
+
+
+
+class VADProvenanceTests(unittest.TestCase):
+    def test_bundled_model_and_license_match_ledger(self):
+        self.assertEqual(public_source.check_vad(public_source.ROOT), [])
+
+    def test_changed_model_is_rejected(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = root / 'VoiceLabSource/Resources'
+            resources.mkdir(parents=True)
+            for name in ('SileroVAD.mlmodel', 'SileroVAD.json', 'SileroVAD-LICENSE.txt'):
+                shutil.copy2(public_source.ROOT / 'VoiceLabSource/Resources' / name, resources / name)
+            with (resources / 'SileroVAD.mlmodel').open('ab') as handle:
+                handle.write(b'tampered')
+            self.assertTrue(any('SHA-256' in item for item in public_source.check_vad(root)))
 
 if __name__ == '__main__': unittest.main()

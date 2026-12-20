@@ -79,6 +79,22 @@ class VoiceLabTests(unittest.TestCase):
         self.original_manifest = (self.folder / 'manifest.json').read_bytes()
         self.original_session = (self.folder / 'session.json').read_bytes()
 
+    def test_long_import_preserves_word_offsets_and_reports_audio_clock(self):
+        path = self.folder / "long.wav"
+        with wave.open(str(path), "wb") as audio:
+            audio.setparams((1, 2, 8000, 0, "NONE", ""))
+            audio.writeframes(bytes(8000 * 2 * 245))
+        class Fake:
+            def transcribe(self, *args):
+                return {"segments": [{"start": 0, "end": 1, "words": [{"start": .1, "end": .9}]}]}, []
+        progress = []
+        result, _ = V.recognize_import(Fake(), path, {}, self.folder, progress.append)
+        self.assertEqual(len(progress), 3)
+        self.assertEqual(progress[-1], 1)
+        for row, start in zip(result["segments"], [0] + progress):
+            self.assertAlmostEqual(row["start"], start * 245)
+            self.assertAlmostEqual(row["words"][0]["end"], start * 245 + .9)
+
     def write_manifest(self, manifest):
         (self.folder / 'manifest.json').write_text(json.dumps(manifest))
 
@@ -92,16 +108,16 @@ class VoiceLabTests(unittest.TestCase):
                             diarizer=FakeEngine([(0, 2, 'synthetic-voice')]))
         return run, events
 
-    def test_imported_file_requests_word_clock_without_changing_call_asr(self):
+    def test_import_and_calls_request_original_word_clock(self):
         backend = V.FixtureBackend(self.source)
         backend.transcribe = Mock(wraps=backend.transcribe)
         self.run_processor(backend)
         self.assertTrue(backend.transcribe.call_args_list)
-        self.assertTrue(all(not call.args[1].get('caption_alignment') for call in backend.transcribe.call_args_list))
+        self.assertTrue(all(call.args[1].get('caption_alignment') for call in backend.transcribe.call_args_list))
         backend.transcribe.reset_mock()
         self.write_manifest(dict(self.manifest, original_import={'file': 'original.mp4', 'name': 'synthetic.mp4'}))
         self.run_processor(backend)
-        self.assertTrue(backend.transcribe.call_args_list)  # A different ASR cache key.
+        self.assertFalse(backend.transcribe.call_args_list)  # Calls and imports now share the measured word clock.
         self.assertTrue(all(call.args[1]['caption_alignment'] for call in backend.transcribe.call_args_list))
 
     def cli(self, *extra, enabled=True):
@@ -300,7 +316,7 @@ class VoiceLabTests(unittest.TestCase):
         self.assertTrue(all(t['processing'] == 'preserved_without_asr_or_alignment' for t in unknown))
         self.assertTrue(all(t['clock_source'] == 'playback_callback_nominal' and
                             t['clock_reason'] == 'playback_rate_or_callback_alignment_unproven' for t in unknown))
-        self.assertEqual(sum('Тайминг перевода не подтверждён:' in w for w in report['warnings']), 2)
+        self.assertEqual(sum('Тайминг перевода не подтверждён:' in w for w in report['warnings']), 0)
         self.assertEqual({t['track'] for t in report['coverage']}, set(V.ORIGINALS))
         self.assertEqual(before, {name: (self.folder / name).read_bytes() for name in before})
         self.assertFalse(any(run.glob('*translation.raw.json')))
@@ -415,20 +431,21 @@ class VoiceLabTests(unittest.TestCase):
         self.assertTrue(all(s['track'] == 'incoming-original' for s in segments))
         turns = V.make_turns(segments)
         self.assertEqual(len(turns), 1)
-        self.assertEqual(turns[0]['segment_ids'], [s['id'] for s in segments])
+        self.assertEqual([identifier for t in turns for identifier in t['segment_ids']], [s['id'] for s in segments])
+        self.assertEqual(' '.join(t['text'] for t in turns), ' '.join(s['text'] for s in segments))
 
     def test_word_timestamps_project_to_session_clock_without_spanning_capture_gap(self):
         manifest = V.read_manifest(self.folder)
         def recognize(words):
             own = {'segments': [{'start': .7, 'end': 1.3, 'text': 'До после', 'words': words}]}
             segments, _, _ = V.make_segments(manifest, {'outgoing-original': (own, [])}, transcribe, '')
-            return segments[0]
-        segment = recognize([{'text': 'До', 'start': .7, 'end': .9},
+            return segments
+        segments = recognize([{'text': 'До', 'start': .7, 'end': .9},
                              {'text': 'после', 'start': 1.1, 'end': 1.3}])
-        self.assertEqual([(w['start_ms'], w['end_ms']) for w in segment['words']], [(1700, 1900), (5100, 5300)])
+        self.assertEqual([(w['start_ms'], w['end_ms']) for segment in segments for w in segment['words']], [(1700, 1900), (5100, 5300)])
         broken = recognize([{'text': 'До', 'start': .7, 'end': 1.1},
                             {'text': 'после', 'start': 1.1, 'end': 1.3}])
-        self.assertNotIn('words', broken)
+        self.assertTrue(all('words' not in segment for segment in broken))
 
     def test_processing_option_changes_create_new_revision(self):
         run, _ = self.run_processor()

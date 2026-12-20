@@ -50,6 +50,7 @@ extension Connection {
 
 enum ModelProviderPage: Hashable, Identifiable {
     case providers
+    case ownVoice
     case actions(VoiceEngine)
     case manage(Connection)
     case revalidate(StudioCredential)
@@ -59,13 +60,14 @@ enum ModelProviderPage: Hashable, Identifiable {
     var id: Self { self }
     var size: CGSize {
         switch self {
-        case .actions(let engine): return CGSize(width: 238, height: CGFloat(StudioCredential.used(by: engine).count * 87 + 10))
+        case .actions(let engine): return CGSize(width: 238, height: CGFloat(StudioCredential.used(by: engine).count * 87 + 10 + (engine == .cascade ? 29 : 0)))
+        case .ownVoice: return CGSize(width: 330, height: 240)
         case .manage(let provider): return CGSize(width: 296, height: CGFloat(38 + provider.slots.count * 82))
         case .revalidate(let slot): return CGSize(width: 296, height: CGFloat(112 + slot.capabilities.count * 33))
         case .providers: return CGSize(width: 188, height: 32 + 27 * Connection.allCases.count + 8)
         case .key(let slot, _):
-            let extra = slot == .qwen || slot.provider == .openAI
-            return CGSize(width: extra ? 282 : 222, height: extra ? 157 : 122)
+            _ = slot
+            return CGSize(width: 316, height: 240)
         case .disconnect: return CGSize(width: 248, height: 115)
         }
     }
@@ -104,6 +106,10 @@ struct ProviderCredentialActions: View {
 
     var body: some View {
         let slots = StudioCredential.used(by: engine)
+        if engine == .cascade {
+            action("Голос ElevenLabs", icon: "person.wave.2", destination: .ownVoice)
+            if attached { Divider() }
+        }
         ForEach(slots, id: \.self) { slot in
             if attached && slot != slots.first { Divider() }
             action(slots.count == 1 ? "Заменить ключ" : "Заменить ключ " + slot.displayName,
@@ -121,6 +127,8 @@ struct ProviderCredentialActions: View {
 private final class ModelKeyDraft: ObservableObject {
     @Published var key = ""
     @Published var workspace = ""
+    @Published var voiceID = ""
+    @Published var voiceName = ""
     @Published var message = ""
     @Published var verifying = false
     @Published var probeResults: [CredentialCapability: CredentialProbeResult] = [:]
@@ -130,6 +138,7 @@ private final class ModelKeyDraft: ObservableObject {
 
 @MainActor
 struct ModelProviderPanel: View {
+    var lifecycleDefaults: UserDefaults = .standard
     @ObservedObject var vm: Interpreter
     let page: ModelProviderPage
     let navigate: (ModelProviderPage?) -> Void
@@ -225,6 +234,18 @@ struct ModelProviderPanel: View {
                      .allowsHitTesting(false)
              }
              .disabled(draft.verifying)
+            if installed {
+                let key = vm[keyPath: slot.field]
+                let scope = slot.rawValue + "/" + (slot == .qwen ? vm.qwenWorkspace : "")
+                Text(L10n.text("Срок сохранённого ключа")).font(.caption).foregroundStyle(.secondary)
+                CredentialLifecycleControls(metadata: Binding(get: {
+                    CredentialLifecycleMetadata.load(slot: slot.rawValue, key: key, scope: scope, defaults: lifecycleDefaults)
+                }, set: { value in
+                    value?.save(slot: slot.rawValue, defaults: lifecycleDefaults)
+                    draft.objectWillChange.send()
+                }), fingerprint: CredentialLifecycleMetadata.fingerprint(key: key, scope: scope))
+                .disabled(busy || draft.verifying || !draft.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
             if slot == .qwen {
                 TextField(L10n.text("Workspace ID · Singapore"), text: $draft.workspace)
                     .textFieldStyle(.roundedBorder).onSubmit { submit() }.disabled(draft.verifying)
@@ -407,16 +428,45 @@ struct ModelProviderPanel: View {
         }.padding(13)
     }
 
+    private var ownVoiceForm: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            heading("Голос ElevenLabs")
+            Text(L10n.text("Свой голос используется для твоего перевода. Голос собеседника остаётся стандартным."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextField(L10n.text("Название голоса"), text: $draft.voiceName)
+                .textFieldStyle(.roundedBorder).accessibilityLabel(L10n.text("Название голоса"))
+            TextField("Voice ID", text: $draft.voiceID)
+                .textFieldStyle(.roundedBorder).accessibilityLabel("Voice ID")
+            Text(L10n.text("Voice ID — в My Voices на ElevenLabs. Пустое поле возвращает стандартный голос."))
+                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text(L10n.text(draft.message)).font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Button(L10n.text("Сохранить")) {
+                    do {
+                        try vm.saveElevenVoice(id: draft.voiceID, name: draft.voiceName)
+                        draft.message = "Голос сохранён"
+                    } catch { draft.message = error.localizedDescription }
+                }.buttonStyle(.borderedProminent).tint(StudioGlassPalette.controlTint)
+            }
+        }.padding(embedded ? 6 : 13).disabled(busy)
+         .onAppear {
+             draft.voiceID = vm.elevenVoiceSettings.id
+             draft.voiceName = vm.elevenVoiceSettings.name
+         }
+    }
+
     @ViewBuilder var body: some View {
         switch page {
         case .providers: providers
+        case .ownVoice: ownVoiceForm
         case .actions(let engine):
             VStack(spacing: 0) {
                 ProviderCredentialActions(engine: engine, navigate: { navigate($0) }, attached: true)
             }.font(.system(size: 12)).padding(5).disabled(busy)
         case .manage(let provider): manage(provider)
         case .revalidate(let slot): revalidation(slot)
-        case .key(let slot, let target): keyForm(slot, target: target)
+        case .key(let slot, let target): ScrollView(.vertical) { keyForm(slot, target: target) }
         case .disconnect(let slot): disconnect(slot)
         }
     }

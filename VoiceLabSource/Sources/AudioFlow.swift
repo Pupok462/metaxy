@@ -22,7 +22,16 @@ final class FastOriginalPlayout: @unchecked Sendable {
     static let liveWindowBytes = 4_800 // 100 ms at 24 kHz, mono PCM16
     private var orderedUntilEmpty = false
     private var peakSeconds = 0.0
+    private var shortenedFrames = 0
     private var wake: DispatchSourceUserDataAdd?
+
+    private lazy var pauseAnalyzer = OriginalPauseAnalyzer { [weak self] epoch, range in
+        guard let self else { return }
+        self.lock.withLock {
+            guard !self.stopped, let index = self.segments.firstIndex(where: { $0.epoch == epoch }) else { return }
+            self.segments[index].fifo.confirmPause(range)
+        }
+    }
 
     // Dispatch coalesces callback bursts into one pending delivery. PCM stays
     // in the FIFO and the device callback never waits on the main actor.
@@ -50,19 +59,19 @@ final class FastOriginalPlayout: @unchecked Sendable {
             guard !stopped, !overflow, epoch >= minimumEpoch else { return }
             if segments.last?.epoch != epoch {
                 if let last=segments.indices.last, segments[last].fifo.bufferedBytes == 0 {
-                    segments[last].epoch=epoch
+                    segments[last] = Segment(epoch: epoch)
                 } else {
-                    var next = Segment(epoch:epoch)
-                    if let previous = segments.last { next.fifo.inheritRoom(from:previous.fifo) }
-                    segments.append(next)
+                    segments.append(Segment(epoch: epoch))
                 }
             }
             if epoch > releasedEpoch { orderedUntilEmpty = true }
             let last = segments.count - 1
+            let startFrame = segments[last].fifo.endFrame
             let accepted = orderedUntilEmpty
                 ? segments[last].fifo.append(pcm)
                 : segments[last].fifo.appendLive(pcm, limit: Self.liveWindowBytes)
             if accepted && currentSeconds <= 24 {
+                if orderedUntilEmpty { pauseAnalyzer.submit(pcm, epoch: epoch, startFrame: startFrame) }
                 peakSeconds = max(peakSeconds, currentSeconds)
                 if epoch <= releasedEpoch { wake?.add(data: 1) }
             } else {
@@ -87,6 +96,7 @@ final class FastOriginalPlayout: @unchecked Sendable {
             minimumEpoch = epoch
             releasedEpoch = epoch
             segments.removeAll { $0.epoch < epoch }
+            for index in segments.indices { segments[index].fifo.disableCompaction() }
             orderedUntilEmpty = false
             overflow = false
             wake?.add(data: 1)
@@ -103,7 +113,9 @@ final class FastOriginalPlayout: @unchecked Sendable {
             while segments.count > 1 && segments[0].fifo.bufferedBytes == 0 { segments.removeFirst() }
             let ordered = orderedUntilEmpty
             guard !segments.isEmpty, segments[0].epoch <= releasedEpoch else { return nil }
+            let skippedBefore = segments[0].fifo.skippedFrames
             let pcm = segments[0].fifo.pop(maxBytes: maxBytes)
+            shortenedFrames += segments[0].fifo.skippedFrames - skippedBefore
             if segments.count > 1, segments[0].fifo.bufferedBytes == 0 { segments.removeFirst() }
             if pcm != nil, segments.count == 1, segments[0].fifo.bufferedBytes == 0 {
                 orderedUntilEmpty = false
@@ -111,11 +123,20 @@ final class FastOriginalPlayout: @unchecked Sendable {
             return pcm.map { ($0, ordered) }
         }
     }
+    func finishVADForTesting() { pauseAnalyzer.finishAnalysisForTesting() }
+    func snapshotPauseReduction() -> Double { lock.withLock { Double(shortenedFrames) / 24_000 } }
+
     @discardableResult
     func close() -> (current: Double, peak: Double) {
         lock.withLock {
             let snapshot = (currentSeconds, peakSeconds)
             stopped = true
+            pauseAnalyzer.close()
+            let vad = pauseAnalyzer.snapshot()
+            if vad.analyzedFrames > 0 || vad.failed {
+                NSLog("Metaxy original VAD: frames=%d failed=%d rejected=%d shortened_ms=%.0f",
+                      vad.analyzedFrames, vad.failed ? 1 : 0, vad.rejectedPackets, Double(shortenedFrames) / 24)
+            }
             wake = nil
             segments.removeAll()
             return snapshot
@@ -248,7 +269,7 @@ final class Flow {
     var onCaptionDraft: ((Bool, String) -> Void)?
     var continuation:AsyncStream<CapturedPCM>.Continuation?
 
-    func connect(key:String,language:String,source:String="en",eleven:String="",textKey:String="",workspace:String="") async throws {
+    func connect(key:String,language:String,source:String="en",eleven:String="",textKey:String="",workspace:String="",voice:String=elevenVoice) async throws {
         translationTarget=language
         preparedAcceptedAt=nil;candidateProbeAt=nil;candidateProbeResult=nil
         let connectStarted=ProcessInfo.processInfo.systemUptime
@@ -289,7 +310,7 @@ final class Flow {
                 let pipeline=StreamingCascade(target:language,eleven:eleven,textKey:textKey,session:session,voiceMode:engine == .streamingCascadeWS ? .dialogueWS : .http)
                 streamingCascade=pipeline;req=pipeline.request(source:source)
             }else{
-                let pipeline=Cascade(target:language,eleven:eleven,textKey:textKey,session:session)
+                let pipeline=Cascade(target:language,eleven:eleven,textKey:textKey,session:session,voice:voice)
                 cascade=pipeline;req=pipeline.request(source:source)
             }
         }
@@ -634,7 +655,7 @@ final class Flow {
                     // Capture and renderer remain alive; socket ownership is
                     // changed atomically on MainActor after the new handshake.
                     self.frameBuffer.append(payload)
-                    if self.engine == .translate, self.fastDraining, packet.containsPostReleaseClock {
+                    if self.engine == .translate || self.engine == .cascade, self.fastDraining, packet.containsPostReleaseClock {
                         self.frameBuffer.padFinalFrame(to: self.engine.capturePacketBytes)
                     }
                     if self.fastSimulation, self.socket == nil, self.fastDraining, packet.containsPostReleaseClock,
@@ -660,7 +681,8 @@ final class Flow {
                                     streaming.noteAudioPrepared()
                                     prepared = try await Wire.prepareScribeAudio(frame, sampleRate: 24000, commit: false)
                                 } else if let cascade = self.cascade {
-                                    let commit = cascade.prepareCommit(sampleCount: frame.count / 2, level: self.stats.inputLevel)
+                                    let finalFrame = self.fastDraining && packet.containsPostReleaseClock && self.frameBuffer.count < self.engine.capturePacketBytes
+                                    let commit = cascade.prepareCommit(sampleCount: frame.count / 2, level: self.stats.inputLevel, finishing: finalFrame)
                                     prepared = try await Wire.prepareScribeAudio(frame, sampleRate: 16000, commit: commit)
                                 } else {
                                     prepared = try await Wire.prepareAudio(frame, engine: self.engine)
@@ -699,6 +721,11 @@ final class Flow {
                         self.inputOrdinal+=1
                         self.recording?.event("input_sent",direction:self.direction,flow:self.flowID,
                             fields:["input_level":self.stats.inputLevel,"send_ms":sendTime*1000,"capture_queue_ms":age*1000,"wire_generation":self.wireGeneration,"input_ordinal":self.inputOrdinal])
+                        if self.fastDraining, self.cascade?.turn.finalCommitPrepared == true {
+                            // The final commit and every pre-release sample have
+                            // crossed the socket. Keep receiving until TTS ends.
+                            self.fastTranslateClosing = true
+                        }
                         if self.engine == .translate, self.fastDraining, self.fastReleaseSentAt != nil {
                             // All pre-release PCM has reached this socket. Closing the
                             // translation session flushes its final output in wire order.
@@ -952,6 +979,10 @@ final class Flow {
         guard fastRoute == .draining,let start=fastDrainAt else{return(false,false)}
         let elapsed=now-start
         if sealedEmptyTurn { return (true, false) }
+        if let cascade {
+            return (fastReleaseSentAt != nil && cascade.turn.finished && !pendingVoice,
+                    elapsed >= 60 && !pendingVoice)
+        }
         if engine == .translate {
             let quiet = now - (fastLastVoiceAt ?? start)
             return (fastTranslateClosed && !pendingVoice,

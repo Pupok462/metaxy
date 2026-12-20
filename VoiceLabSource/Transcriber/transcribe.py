@@ -76,7 +76,23 @@ from pipeline import (  # noqa: E402
 )
 
 
-BIN = os.environ.get("VOICE_LAB_ASR_RUNTIME", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "TranscriberRuntime"))
+def default_runtime_location(roots=None, environment=None):
+    """Keep user-installed ASR tools usable across service-only app updates."""
+    environment = os.environ if environment is None else environment
+    if "VOICE_LAB_ASR_RUNTIME" in environment:
+        return environment["VOICE_LAB_ASR_RUNTIME"]
+    roots = roots if roots is not None else [
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "TranscriberRuntime"),
+        os.path.expanduser("~/Library/Application Support/LiveCallTranslator/ASRRuntime"),
+    ]
+    for root in roots:
+        executable = os.path.join(root, "whisper-server-darwin-arm64")
+        if os.path.isfile(executable) and os.access(executable, os.X_OK):
+            return root
+    return roots[0]
+
+
+BIN = default_runtime_location()
 
 
 def default_model_location(roots=None):
@@ -499,6 +515,7 @@ def main():
     ap.add_argument("--voicelab-allow-cloud-notes", action="store_true",
                     help="устарело: используйте --voicelab-processor-config")
     ap.add_argument("--voicelab-processor-config", help="JSON конфиг LLM-бэкендов и дополнительных обработчиков VoiceLab")
+    ap.add_argument("--voicelab-core-only", action="store_true", help="Только транскрипт звонка без LLM-обработки")
     ap.add_argument("--voicelab-test-fixture", help=argparse.SUPPRESS)
     ap.add_argument("--voicelab-test-skip-processors", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--session", default=None,

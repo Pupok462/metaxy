@@ -48,7 +48,7 @@ enum ProviderValidation {
 // A legacy stored key without this record is usable but not labelled verified.
 // Records are bound to the key and scope, so results cannot follow replacements.
 enum CredentialCapability: String, CaseIterable, Codable, Hashable, Sendable {
-    case live, realtimeTranslate, captionASR, responses, elevenScribe, elevenDialogue, nativeDuplex
+    case live, realtimeTranslate, captionASR, responses, elevenScribe, elevenTTS, elevenDialogue, nativeDuplex
 
     var title: String {
         switch self {
@@ -57,6 +57,7 @@ enum CredentialCapability: String, CaseIterable, Codable, Hashable, Sendable {
         case .captionASR: return "Потоковые субтитры (ASR)"
         case .responses: return "Текстовый перевод (Responses)"
         case .elevenScribe: return "ElevenLabs Scribe WS"
+        case .elevenTTS: return "ElevenLabs TTS HTTP"
         case .elevenDialogue: return "ElevenLabs Dialogue WS"
         case .nativeDuplex: return "Голос RU ↔ EN"
         }
@@ -130,6 +131,7 @@ enum CredentialProbeFailure: Error, Equatable, Sendable {
 
     init(_ error: Error) {
         if let failure = error as? Self { self = failure; return }
+        if let session = error as? ProviderSessionFailure, let underlying = session.underlyingError { self.init(underlying); return }
         // Foundation can throw an NSError that does not cast back to URLError.
         let systemError = error as NSError
         if systemError.domain == NSURLErrorDomain {
@@ -148,7 +150,7 @@ enum CredentialProbeFailure: Error, Equatable, Sendable {
         case "insufficient_permissions", "permission_denied", "missing_scope": self = .accessDenied; return
         case "model_not_found": self = .modelUnavailable; return
         case "credit_balance_exhausted": self = .creditsExhausted; return
-        case "organization_usage_limit_exceeded", "organization_spend_limit_exceeded", "project_spend_limit_exceeded":
+        case "api_key_spend_limit_exceeded", "organization_usage_limit_exceeded", "organization_spend_limit_exceeded", "project_spend_limit_exceeded":
             self = .usageLimitExceeded
             return
         case "rate_limit_exceeded", "insufficient_quota": self = .http(429); return
@@ -210,5 +212,41 @@ enum CredentialProbeFailure: Error, Equatable, Sendable {
         case .socket(let code): return L10n.text("Ошибка соединения") + " (POSIX \(code))"
         case .unexpectedResponse: return L10n.text("Сервис не вернул ожидаемый результат")
         }
+    }
+}
+
+// Explicit lifecycle evidence; unknown legacy records have no metadata.
+struct CredentialLifecycleMetadata: Codable, Hashable, Sendable {
+    enum Source: String, Codable, Sendable { case user, provider }
+    enum Status: String, Sendable { case unknown, future, soon, expired }
+    var fingerprint: String
+    var expiresAt: Date?
+    var source: Source?
+    var observedAt: Date?
+    var checkedAt: Date?
+
+    init(fingerprint: String, expiresAt: Date? = nil, source: Source? = nil, observedAt: Date? = nil, checkedAt: Date? = nil) {
+        self.fingerprint = fingerprint; self.expiresAt = expiresAt; self.source = source
+        self.observedAt = observedAt; self.checkedAt = checkedAt
+    }
+    static func fingerprint(key: String, scope: String) -> String {
+        let material = "Metaxy/lifecycle/1/" + String(scope.utf8.count) + "/" + scope + "/" + key
+        return SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    func matches(key: String, scope: String) -> Bool {
+        !key.isEmpty && fingerprint == Self.fingerprint(key: key, scope: scope)
+    }
+    func status(now: Date = Date()) -> Status {
+        guard let expiresAt else { return .unknown }
+        if expiresAt <= now { return .expired }
+        return expiresAt.timeIntervalSince(now) <= 7 * 86400 ? .soon : .future
+    }
+    static func load(slot: String, key: String, scope: String, defaults: UserDefaults) -> Self? {
+        guard let data = defaults.data(forKey: "credentialLifecycle." + slot),
+              let value = try? JSONDecoder().decode(Self.self, from: data), value.matches(key: key, scope: scope) else { return nil }
+        return value
+    }
+    func save(slot: String, defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: "credentialLifecycle." + slot) }
     }
 }

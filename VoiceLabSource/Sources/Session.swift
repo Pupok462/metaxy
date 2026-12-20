@@ -938,6 +938,14 @@ final class Interpreter:ObservableObject {
     private var sleepObserver: NSObjectProtocol?
     private var accumulatedCost:Double=0
     private var inLastAccounted:Double=0,outLastAccounted:Double=0
+    var elevenVoiceSettings: ElevenVoiceSettings { ElevenVoiceSettings(defaults: defaults) }
+    func saveElevenVoice(id: String, name: String) throws {
+        guard canManageCredentials else { throw CallError("Останови сеанс перед сменой голоса.") }
+        let settings = try ElevenVoiceSettings(id: id, name: name)
+        objectWillChange.send()
+        settings.save(in: defaults)
+    }
+
     private let defaults: UserDefaults
 
     var speakers:[Device]{devices.filter{$0.speaker}}
@@ -1362,7 +1370,7 @@ final class Interpreter:ObservableObject {
             let checks = self.comparisonEnabled ? self.selectedEngines.union(VoiceEngine.liveChoices.filter { self.credentialReady($0) }) : self.selectedEngines
             for engine in checks.sorted(by: { $0.rawValue < $1.rawValue }) {
                 let flow=Flow(rendersAudio:false,engine:engine)
-                do{try await flow.connect(key:self.keyForEngine(engine),language:"en",source:"ru",eleven:self.elevenKey,textKey:self.textKey,workspace:self.qwenWorkspace);results.append(engine == .openAICaptions ? "✓ OpenAI: потоковое распознавание готово, перевод текста проверяется на речи" : engine.isCascade ? "✓ Scribe подключён; перевод и озвучка проверяются во время речи" : "✓ "+engine.model)}
+                do{try await flow.connect(key:self.keyForEngine(engine),language:"en",source:"ru",eleven:self.elevenKey,textKey:self.textKey,workspace:self.qwenWorkspace,voice:self.elevenVoiceSettings.voice(for:flow.direction));results.append(engine == .openAICaptions ? "✓ OpenAI: потоковое распознавание готово, перевод текста проверяется на речи" : engine.isCascade ? "✓ Scribe подключён; перевод и озвучка проверяются во время речи" : "✓ "+engine.model)}
                 catch{results.append("✗ "+engine.model+": "+error.localizedDescription)}
                 flow.close()
             }
@@ -2130,7 +2138,7 @@ final class Interpreter:ObservableObject {
         var stage="handshake"
         do{
             guard let old,valid() else{throw CallError("Текущий поток не готов.")}
-            try await candidate.connect(key:keyForEngine(candidate.engine),language:language,source:source,eleven:elevenKey,textKey:textKey,workspace:qwenWorkspace)
+            try await candidate.connect(key:keyForEngine(candidate.engine),language:language,source:source,eleven:elevenKey,textKey:textKey,workspace:qwenWorkspace,voice:elevenVoiceSettings.voice(for:candidate.direction))
             guard valid() else{throw CancellationError()}
             recorder?.event("model_switch_candidate_ready",direction:direction,flow:"session",fields:["model":candidate.engine.benchmarkID,"connect_ms":(candidate.snapshot().connectionSeconds ?? 0)*1000])
             let start=ProcessInfo.processInfo.systemUptime
@@ -2152,7 +2160,7 @@ final class Interpreter:ObservableObject {
                             stage="reconnect"
                             modelSwitchStatus=name+": переподключаем новую модель; прежняя работает"
                             candidate.resetPreparedTransport()
-                            try await candidate.connect(key:keyForEngine(candidate.engine),language:language,source:source,eleven:elevenKey,textKey:textKey,workspace:qwenWorkspace)
+                            try await candidate.connect(key:keyForEngine(candidate.engine),language:language,source:source,eleven:elevenKey,textKey:textKey,workspace:qwenWorkspace,voice:elevenVoiceSettings.voice(for:candidate.direction))
                             guard valid() else{throw CancellationError()}
                             try candidate.acceptFreshPreparedConnection()
                             recorder?.event("model_switch_candidate_ready",direction:direction,flow:"session",fields:["model":candidate.engine.benchmarkID,"connect_ms":(candidate.snapshot().connectionSeconds ?? 0)*1000,"retry":true])
@@ -2467,7 +2475,7 @@ final class Interpreter:ObservableObject {
                     (flow.fastRoute == .original || flow.fastRoute == .pending)
             }
             do{
-                try await candidate.connect(key:key,language:self.outTarget,source:self.target,eleven:self.elevenKey,textKey:self.textKey,workspace:self.qwenWorkspace)
+                try await candidate.connect(key:key,language:self.outTarget,source:self.target,eleven:self.elevenKey,textKey:self.textKey,workspace:self.qwenWorkspace,voice:self.elevenVoiceSettings.voice(for:candidate.direction))
                 guard valid() else{return}
                 try candidate.acceptFreshPreparedConnection()
                 self.fastWarmFailures=0;self.fastWarmReady=true
@@ -2814,7 +2822,7 @@ final class Interpreter:ObservableObject {
                 // Start the incoming WebSocket concurrently with outgoing.
                 // Only graph activation waits for a potentially changing
                 // Bluetooth mic route; original remains audible meanwhile.
-                if cloud{try await flow.connect(key:key,language:language,source:self.outTarget,eleven:self.elevenKey,textKey:self.textKey,workspace:self.qwenWorkspace)}
+                if cloud{try await flow.connect(key:key,language:language,source:self.outTarget,eleven:self.elevenKey,textKey:self.textKey,workspace:self.qwenWorkspace,voice:self.elevenVoiceSettings.voice(for:flow.direction))}
                 guard self.active,self.inToken==token,!Task.isCancelled,!flow.isClosed else{flow.close();return}
                 if waitForOutgoingRoute {
                     let deadline=ProcessInfo.processInfo.systemUptime+25
@@ -2960,7 +2968,7 @@ final class Interpreter:ObservableObject {
                 flow.device=loop
                 let playback=AudioPlayback(outputDevice:loop.id,policy:cloud ? (flow.engine == .translate ? .fast : .accuracy) : .passthrough)
                 flow.playback=playback
-                if cloud{try await flow.connect(key:key,language:language,source:self.target,eleven:self.elevenKey,textKey:self.textKey,workspace:self.qwenWorkspace)}
+                if cloud{try await flow.connect(key:key,language:language,source:self.target,eleven:self.elevenKey,textKey:self.textKey,workspace:self.qwenWorkspace,voice:self.elevenVoiceSettings.voice(for:flow.direction))}
                 guard self.active,self.outToken==token,!Task.isCancelled else{flow.close();return}
                 let frameBytes=fastGate != nil ? 960:(cloud ? 1920:CaptureQueuePolicy.packetBytes(engine:flow.engine,cloud:cloud))
                 // The capture graph survives hot model switches. Reserve the larger

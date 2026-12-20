@@ -95,6 +95,29 @@ struct FileJob: Equatable {
         try json(defaults: defaults).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
+    /// A review may be missing after a successful media export. Require the
+    /// current input hashes and all advertised files before restoring success.
+    static func hasResult(in folder: URL, id: UUID, clean: Bool) -> Bool {
+        guard let (job, data) = try? TranscriptHQDocument.json(folder.appendingPathComponent(fileName)),
+              let modes = job["modes"] as? [String] else { return false }
+        let materials = folder.appendingPathComponent("Материалы")
+        if modes.isEmpty {
+            return clean && FileManager.default.fileExists(atPath: materials.appendingPathComponent("Транскрипт.md").path)
+        }
+        guard let (report, _) = try? TranscriptHQDocument.json(materials.appendingPathComponent(".file-modes.json")),
+              (report["session_id"] as? String).flatMap(UUID.init(uuidString:)) == id,
+              report["job_sha256"] as? String == TranscriptHQDocument.sha(data),
+              let raw = try? Data(contentsOf: folder.appendingPathComponent("transcript.json")),
+              report["transcript_sha256"] as? String == TranscriptHQDocument.sha(raw),
+              let names = report["files"] as? [String], !names.isEmpty else { return false }
+        return names.allSatisfy { name in
+            guard !name.isEmpty, (name as NSString).lastPathComponent == name,
+                  let info = try? materials.appendingPathComponent(name).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            else { return false }
+            return info.isRegularFile == true && info.isSymbolicLink != true && (info.fileSize ?? 0) > 0
+        }
+    }
+
     /// Child-only key for a cloud voice chosen in this folder's job.
     static func environment(folder: URL, credential: (String) -> String?) throws -> [String: String] {
         let file = folder.appendingPathComponent(fileName)
@@ -138,6 +161,7 @@ struct FileTargetLanguage: Identifiable, Hashable {
     @Published var message = ""
     @Published var importing = false
     @Published var runID: UUID?
+    var onAccepted: (() -> Void)?
     private weak var hq: TranscriptHQ?
     private let defaults: UserDefaults
 
@@ -212,6 +236,11 @@ struct FileTargetLanguage: Identifiable, Hashable {
         defaults.set(preset.rawValue, forKey: Self.presetKey(kind)); defaults.set(target, forKey: Self.targetKey)
         defaults.set(voice.rawValue, forKey: Self.voiceKey)
         let job = self.job, defaults = self.defaults
+        onAccepted?()
+        if hq.latest?.isFile != true || hq.latest?.complete == true || hq.latest?.failed == true {
+            SystemHUD.shared.show(.init(kind: .callEnd, title: "Готовлю файл…", subtitle: file.lastPathComponent,
+                                        symbol: "doc.text", showsProgress: true, persistent: true))
+        }
         Task {
             do {
                 let recording = try await Task.detached(priority: .utility) { try MeetingRecordingImport.prepare(file, root: root) }.value
@@ -227,6 +256,9 @@ struct FileTargetLanguage: Identifiable, Hashable {
                 runID = recording.sessionID
             } catch {
                 importing = false; message = Wire.redactSecrets(error.localizedDescription)
+                SystemHUD.shared.show(.init(kind: .alert, title: "Ошибка обработки файла", subtitle: message,
+                                            symbol: "exclamationmark", tone: .error))
+                if hq.latest.map({ hq.isProcessing($0.id) }) != true { SystemHUD.shared.dismiss(.callEnd) }
             }
         }
     }

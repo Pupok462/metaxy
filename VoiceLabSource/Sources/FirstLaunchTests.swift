@@ -279,27 +279,31 @@ import SwiftUI
             }
         }
         check(fits,"coach fits corners, both walls, small screens and negative display coordinates")
-        let anchorWindow=NSWindow(contentRect:CGRect(x:30,y:40,width:600,height:500),styleMask:.borderless,backing:.buffered,defer:false)
-        anchorWindow.isReleasedWhenClosed=false
-        let anchorRoot=NSView(frame:CGRect(x:0,y:0,width:600,height:500))
-        let anchorParent=NSView(frame:CGRect(x:20,y:30,width:260,height:200))
-        let anchor=FirstLaunchAnchorView(frame:CGRect(x:12,y:14,width:92,height:26))
-        anchor.name="test.moving-parent"
-        anchorParent.addSubview(anchor); anchorRoot.addSubview(anchorParent); anchorWindow.contentView=anchorRoot
-        var ancestorChanges=0
-        let ancestorObserver=NotificationCenter.default.addObserver(forName:FirstLaunchAnchorView.geometryChanged,object:anchorWindow,queue:nil) { _ in ancestorChanges += 1 }
-        let anchorBefore=FirstLaunchAnchorView.frame(anchor.name,in:anchorWindow)!
-        let localBefore=anchor.frame
-        anchorParent.setFrameOrigin(CGPoint(x:269,y:260))
-        let anchorAfter=FirstLaunchAnchorView.frame(anchor.name,in:anchorWindow)!
-        check(ancestorChanges>0 && anchor.frame == localBefore &&
-              abs(anchorAfter.minX-anchorBefore.minX-249)<0.001 && abs(anchorAfter.minY-anchorBefore.minY-230)<0.001,
-              "a parent move invalidates the real screen anchor even when its local frame stays fixed")
-        ancestorChanges=0
-        anchorParent.setBoundsOrigin(CGPoint(x:5,y:6))
-        check(ancestorChanges>0,"a parent scroll transform also invalidates the real screen anchor")
-        NotificationCenter.default.removeObserver(ancestorObserver)
-        anchor.removeFromSuperview(); anchorWindow.close()
+        if NativeUISmoke.hasWindowServer {
+            let anchorWindow=NSWindow(contentRect:CGRect(x:30,y:40,width:600,height:500),styleMask:.borderless,backing:.buffered,defer:false)
+            anchorWindow.isReleasedWhenClosed=false
+            let anchorRoot=NSView(frame:CGRect(x:0,y:0,width:600,height:500))
+            let anchorParent=NSView(frame:CGRect(x:20,y:30,width:260,height:200))
+            let anchor=FirstLaunchAnchorView(frame:CGRect(x:12,y:14,width:92,height:26))
+            anchor.name="test.moving-parent"
+            anchorParent.addSubview(anchor); anchorRoot.addSubview(anchorParent); anchorWindow.contentView=anchorRoot
+            var ancestorChanges=0
+            let ancestorObserver=NotificationCenter.default.addObserver(forName:FirstLaunchAnchorView.geometryChanged,object:anchorWindow,queue:nil) { _ in ancestorChanges += 1 }
+            let anchorBefore=FirstLaunchAnchorView.frame(anchor.name,in:anchorWindow)!
+            let localBefore=anchor.frame
+            anchorParent.setFrameOrigin(CGPoint(x:269,y:260))
+            let anchorAfter=FirstLaunchAnchorView.frame(anchor.name,in:anchorWindow)!
+            check(ancestorChanges>0 && anchor.frame == localBefore &&
+                  abs(anchorAfter.minX-anchorBefore.minX-249)<0.001 && abs(anchorAfter.minY-anchorBefore.minY-230)<0.001,
+                  "a parent move invalidates the real screen anchor even when its local frame stays fixed")
+            ancestorChanges=0
+            anchorParent.setBoundsOrigin(CGPoint(x:5,y:6))
+            check(ancestorChanges>0,"a parent scroll transform also invalidates the real screen anchor")
+            NotificationCenter.default.removeObserver(ancestorObserver)
+            anchor.removeFromSuperview(); anchorWindow.close()
+        } else {
+            print("SKIP: first launch window anchor requires WindowServer")
+        }
         let wheel=CGRect(x:600,y:340,width:152,height:152), sector=CGRect(x:600,y:420,width:65,height:65)
         let coach=FirstLaunchCardLayout.frame(target:sector,screen:screens[0],size:CGSize(width:288,height:220),avoiding:[wheel])
         check(!coach.intersects(wheel),"sector coach also avoids the rest of the real wheel")

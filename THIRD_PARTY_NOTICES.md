@@ -16,6 +16,17 @@ The public speech fixtures are regenerated offline with eSpeak NG 1.52.0 from th
 
 The README screenshot is a synthetic native UI fixture produced by Metaxy, using temporary settings and fictional demonstration data, with Reduce Transparency material. It is not a photograph of a live conversation or a performance benchmark.
 
+## Silero voice activity detector
+
+Silero VAD 6.2.1, upstream revision `7e30209a3e901f9842f81b225f3e93d8199902b1`,
+Copyright (c) 2020-present Silero Team, is bundled as a local FP32 CoreML model
+under the MIT license. The complete upstream notice is preserved in
+[SileroVAD-LICENSE.txt](VoiceLabSource/Resources/SileroVAD-LICENSE.txt), copied
+into the application. [Provenance](VoiceLabSource/Resources/SileroVAD.json)
+records upstream and converted weight hashes. The original Metaxy conversion
+script is GPL-3.0-only; the model weights retain their upstream MIT license.
+CoreML is supplied by macOS. Conversion tools are not bundled.
+
 ## Separately supplied software
 
 Xcode, the macOS SDK and system frameworks are build/runtime prerequisites under Apple's terms; they are not vendored. Python 3 is a separate runtime. Whisper, sherpa-onnx, ONNX models, ffmpeg, Ollama, OpenWhispr-supplied binaries and any downloaded ASR/LLM/TTS models have their own licenses. They are **not part of this source export**. An explicit custom runtime does not grant redistribution rights. Review every supplied runtime and model before packaging.
@@ -23,8 +34,9 @@ Xcode, the macOS SDK and system frameworks are build/runtime prerequisites under
 The default **source installer** downloads only the portable Python archive pinned
 in [`scripts/runtime-lock.json`](scripts/runtime-lock.json): Python Build Standalone
 under PSF and bundled component licenses. Its Python/component license texts are
-retained inside the generated runtime. No inference engines, model weights,
-Homebrew or FFmpeg libraries are included by default. Users install optional local
+retained inside the generated runtime. No additional inference engines, ASR/translation model weights,
+Homebrew or FFmpeg libraries are included by default. The small Silero VAD
+model described above is the sole bundled model exception. Users install optional local
 models/tools themselves. Custom binary packages with added components need a
 separate license and corresponding-source review.
 
