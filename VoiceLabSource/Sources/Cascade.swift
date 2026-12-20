@@ -19,26 +19,9 @@ func httpRequest(_ url:URL,header:String,key:String,payload:[String:Any])throws-
     guard !text.isEmpty else{throw CallError("Empty translation")}
     return text
 }
-@MainActor func synth(_ text:String,target:String,key:String,session:URLSession,emit:(Data) async throws ->Void)async throws {
-    let u=requestURL("https://api.elevenlabs.io/v1/text-to-speech/\(elevenVoice)/stream",query:[URLQueryItem(name:"output_format",value:"pcm_24000")])
-    let payload:[String:Any]=["text":text,"model_id":"eleven_v4_turbo","language_code":target]
-
-    let (stream,res)=try await session.bytes(for:httpRequest(u,header:"xi-api-key",key:key,payload:payload))
-    let status=(res as? HTTPURLResponse)?.statusCode ?? -1
-    guard status==200 else{
-
-        throw CallError("Eleven v4 Turbo HTTP \(status)")
-    }
-    var packet=Data()
-    for try await b in stream{
-        try Task.checkCancellation()
-        packet.append(b)
-        if packet.count>=4800{
-            try await emit(packet);packet.removeAll(keepingCapacity:true)
-        }
-    }
-    if !packet.isEmpty{try await emit(packet)}
-
+@MainActor func synth(_ text:String,target:String,key:String,session:URLSession,voice:String=elevenVoice,emit:(Data) async throws ->Void)async throws {
+    try await StreamingVoiceProvider.synthesize(text, target: target, key: key, session: session,
+                                                voice: voice, ownVoicePreset: true, emit: emit)
 }
 struct ClauseBoundary {
     var elapsed = 0.0, quiet = 0.0
@@ -52,13 +35,32 @@ struct ClauseBoundary {
     }
 }
 
+// A key-up seals input, not the ASR/MT/TTS work already admitted by the hold.
+struct CascadeTurnProgress {
+    private(set) var commits = 0
+    private(set) var phrases = 0
+    private(set) var finalCommitPrepared = false
+    var pendingWork: Bool { commits > 0 || phrases > 0 }
+    var finished: Bool { finalCommitPrepared && !pendingWork }
+    mutating func sentCommit(final: Bool) {
+        commits += 1
+        finalCommitPrepared = finalCommitPrepared || final
+    }
+    mutating func receivedCommit(hasText: Bool) {
+        commits = max(0, commits - 1)
+        if hasText { phrases += 1 }
+    }
+    mutating func completedPhrase() { phrases = max(0, phrases - 1) }
+}
+
 @MainActor final class Cascade {
-    let target:String, eleven:String, textKey:String, session:URLSession
+    let target:String, eleven:String, textKey:String, session:URLSession, voice:String
     var boundary = ClauseBoundary()
+    private(set) var turn = CascadeTurnProgress()
     var worker: Task<Void,Never>?
     let queue = AsyncStream<String>.makeStream(bufferingPolicy:.bufferingOldest(6))
-    init(target:String,eleven:String,textKey:String,session:URLSession) {
-        self.target=target;self.eleven=eleven;self.textKey=textKey;self.session=session
+    init(target:String,eleven:String,textKey:String,session:URLSession,voice:String=elevenVoice) {
+        self.target=target;self.eleven=eleven;self.textKey=textKey;self.session=session;self.voice=voice
     }
     func request(source:String) -> URLRequest {
         var q = ["model_id":"scribe_v3_live","audio_format":"pcm_16000","commit_strategy":"manual","no_verbatim":"false","multilang_mode":"true"].map { URLQueryItem(name:$0.key,value:$0.value) }
@@ -66,8 +68,17 @@ struct ClauseBoundary {
         q += elevenTerms.map{URLQueryItem(name:"keyterms",value:$0)}
         return wsRequest(requestURL("wss://api.elevenlabs.io/v1/speech-to-text/realtime",query:q),key:eleven)
     }
-    func prepareCommit(sampleCount: Int, level: Double) -> Bool {
-        boundary.append(seconds: Double(sampleCount)/24000, speaking: level>0.35)
+    func prepareCommit(sampleCount: Int, level: Double, finishing: Bool = false) -> Bool {
+        guard !turn.finalCommitPrepared else { return false }
+        var commit = boundary.append(seconds: Double(sampleCount)/24000, speaking: level>0.35)
+        // Give Scribe a real segment even for a short hold or a release just
+        // after an automatic commit. Only sealed silence is appended here.
+        if finishing && !commit && boundary.elapsed >= 0.3 {
+            boundary = ClauseBoundary()
+            commit = true
+        }
+        if commit { turn.sentCommit(final: finishing) }
+        return commit
     }
 
     func audio(_ pcm:Data,level:Double) -> [String:Any] {
@@ -88,7 +99,11 @@ struct ClauseBoundary {
         return trimmed.isEmpty ? nil : trimmed
     }
     func receive(_ event:[String:Any],flow:Flow)throws {
-        guard let source=try Self.segment(event) else{return}
+        let source=try Self.segment(event)
+        if event["message_type"] as? String == "committed_transcript" {
+            turn.receivedCommit(hasText: source != nil)
+        }
+        guard let source else{return}
         try flow.consumeTranslation(["type":"session.input_transcript.delta","delta":source+" "])
         if case .dropped=queue.continuation.yield(source){throw CallError("Перевод отстал на шесть фраз. Поток остановлен.")}
     }
@@ -104,12 +119,13 @@ struct ClauseBoundary {
                     previous=String((previous+" "+phrase).suffix(1600))
                     try flow.consumeTranslation(["type":"session.output_transcript.delta","delta":result+" "])
                     if flow.rendersAudio || flow.collectsAudio {
-                        try await synth(result,target:target,key:eleven,session:session){pcm in
+                        try await synth(result,target:target,key:eleven,session:session,voice:voice){pcm in
                             while (flow.playback?.queuedSeconds ?? 0)>2 {try await Task.sleep(for:.milliseconds(50))}
                             try Task.checkCancellation()
                             try flow.consumeTranslation(["type":"session.output_audio.delta","delta":pcm.base64EncodedString()])
                         }
                     }
+                    turn.completedPhrase()
                 }
             } catch {if !Task.isCancelled {flow?.failure(error)}}
         }

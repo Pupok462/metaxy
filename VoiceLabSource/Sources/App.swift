@@ -532,7 +532,7 @@ struct ContentView:View {
             RunLoop.main.run()
             return
         }
-        if CommandLine.arguments.contains("--fast-translate-smoke") || CommandLine.arguments.contains("--fast-talk-smoke") || CommandLine.arguments.contains("--monologue-smoke") {
+        if CommandLine.arguments.contains("--own-voice-hold-smoke") || CommandLine.arguments.contains("--fast-translate-smoke") || CommandLine.arguments.contains("--fast-talk-smoke") || CommandLine.arguments.contains("--monologue-smoke") {
             // Direct stderr writes are unbuffered, including if the external
             // deadline terminates this diagnostic. Never emit a secret or
             // arbitrary provider error body.
@@ -540,8 +540,9 @@ struct ContentView:View {
                 FileHandle.standardError.write(Data(("PTT-SMOKE: " + text + "\n").utf8))
             }
             stage("checking configured Studio key without interaction")
+            let ownVoice = CommandLine.arguments.contains("--own-voice-hold-smoke")
             let key: String
-            switch KeyStore.loadCurrentForSmokeTest() {
+            switch ownVoice ? .available("") : KeyStore.loadCurrentForSmokeTest() {
             case .available(let stored):
                 key = stored
                 stage("configured key available")
@@ -554,7 +555,10 @@ struct ContentView:View {
             }
             Task { @MainActor in
                 do {
-                    let result = try await FastTalkSmoke.run(key: key, engine: CommandLine.arguments.contains("--fast-translate-smoke") ? .translate : .liveTechnical, monologue: CommandLine.arguments.contains("--monologue-smoke"), progress: stage)
+                    let eleven = ownVoice ? KeyStore.loadProvider("eleven") : ""
+                    let textKey = ownVoice ? KeyStore.loadProvider("responses") : ""
+                    guard !ownVoice || !eleven.isEmpty && !textKey.isEmpty else { stage("missing cascade credentials"); exit(2) }
+                    let result = try await FastTalkSmoke.run(key: key, engine: ownVoice ? .cascade : CommandLine.arguments.contains("--fast-translate-smoke") ? .translate : .liveTechnical, monologue: CommandLine.arguments.contains("--monologue-smoke"), eleven: eleven, textKey: textKey, voice: ElevenVoiceSettings(defaults: .standard).voice(for: .outgoing), progress: stage)
                     print(result)
                     stage(result.hasPrefix("PASS") ? "finished PASS" : "finished PARTIAL")
                     exit(result.hasPrefix("PASS") ? 0 : 1)
@@ -604,6 +608,13 @@ struct ContentView:View {
             let app=NSApplication.shared; app.setActivationPolicy(.regular)
             FirstLaunchUISmoke.preview(); app.run(); return
         }
+        if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--connection-health-smoke" {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            Task { @MainActor in exit(await ConnectionHealthUISmoke.run()) }
+            if NativeUISmoke.hasWindowServer { app.run() } else { RunLoop.main.run() }
+            return
+        }
         if CommandLine.arguments.contains("--self-test") {
             Task { @MainActor in
                 AppLocalizationTests.run()
@@ -614,6 +625,8 @@ struct ContentView:View {
                 FlowPresentationTests.run()
                 BlackHoleRouteProbe.verifyDetector()
                 await ProviderManagementTests.run()
+                await ConnectionHealthTests.run()
+                await ChildProcessLifecycleTests.run()
                 await MeetingLLMConnectionTests.run()
                 ModelConnectionsTests.run()
                 await CallSourceHandoffTests.run()

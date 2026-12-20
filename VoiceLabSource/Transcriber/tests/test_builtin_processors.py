@@ -127,7 +127,10 @@ class BuiltinTests(unittest.TestCase):
         results, events = self.run_chain(config)
         folder = self.session / 'Материалы'
         text = (folder / 'Транскрипт.md').read_text()
-        self.assertIn('[00:00:00.100]', text)
+        self.assertIn('[00:00–00:01]', text)
+        self.assertIn('Текст отредактирован LLM.', text)
+        self.assertNotIn('Сверка спорных мест', text)
+        self.assertNotIn('(?)', text)
         self.assertIn('да договорились.', text)
         self.assertIn('да договорились.', (folder / 'Итоги и речь.md').read_text())
         self.assertIn('не создавались', (folder / 'Переводы.md').read_text())
@@ -135,8 +138,57 @@ class BuiltinTests(unittest.TestCase):
         self.assertTrue(index['clean'] and index['review'])
         results, events = self.run_chain(None)
         self.assertIn('не завершён', (folder / 'Итоги и речь.md').read_text())
-        self.assertIn('Черновое', (folder / 'Транскрипт.md').read_text())
+        self.assertIn('Основной транскрипт', (folder / 'Транскрипт.md').read_text())
         self.assertEqual(self.path.read_bytes(), self.before)
+
+    def test_core_export_omits_unrequested_processing_notes(self):
+        from meeting_exports import publish
+        self.raw['quality'] = {'speaker_scope': 'capture_tracks'}
+        self.path.write_text(json.dumps(self.raw, ensure_ascii=False))
+        before = self.path.read_bytes()
+        publish(self.session, [])
+        folder = self.session / 'Материалы'
+        text = (folder / 'Транскрипт.md').read_text()
+        self.assertIn('Основной транскрипт.', text)
+        self.assertIn('Разделение по дорожкам', text)
+        for unwanted in ('LLM', 'Сверка', 'сверены', 'спорных', '(?)', 'processors/'):
+            self.assertNotIn(unwanted, text)
+        self.assertEqual(sum(line.startswith('[') for line in text.splitlines()), 2)
+        index = json.loads((folder / '.exports.json').read_text())
+        self.assertFalse(index['reconcile'] or index['clean'] or index['review'])
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_compact_export_uses_verified_clean_text_and_keeps_raw_segments(self):
+        self.raw['segments'].insert(1, dict(id='c', start_ms=300, end_ms=600, speaker_id='self',
+                                           track='outgoing-original', text='Продолжаем', text_raw='Продолжаем'))
+        self.path.write_text(json.dumps(self.raw, ensure_ascii=False))
+        self.before = self.path.read_bytes()
+        self.run_chain(self.config())
+        text = (self.session / 'Материалы' / 'Транскрипт.md').read_text()
+        self.assertIn('да договорились. Продолжаем.', text)
+        self.assertEqual(sum(line.startswith('[') for line in text.splitlines()), 2)
+        self.assertNotIn('`a`', text)
+        self.assertNotIn('`c`', text)
+        self.assertIn('\n\n[', text)
+        self.assertEqual(self.path.read_bytes(), self.before)
+
+    def test_compact_export_keeps_uncertain_fragment_separate(self):
+        from meeting_exports import publish
+        self.raw['segments'] = [dict(id=str(i), start_ms=i*500, end_ms=(i+1)*500,
+                                    speaker_id='self', track='outgoing-original', text=text)
+                                for i, text in enumerate(['Да.', 'Может быть.', 'Нет.'])]
+        self.raw['segments'][1]['speaker_attribution'] = {'method': 'ambiguous'}
+        self.path.write_text(json.dumps(self.raw, ensure_ascii=False))
+        before = self.path.read_bytes()
+        publish(self.session, [])
+        text = (self.session / 'Материалы' / 'Транскрипт.md').read_text()
+        self.assertEqual(sum(line.startswith('[') for line in text.splitlines()), 3)
+        self.assertIn('**self (?)**: Может быть.', text)
+        self.assertIn('«(?)» — фрагмент требует проверки по аудио.', text)
+        self.assertNotIn('Сверка спорных мест', text)
+        self.assertIn('**self**: Да.', text)
+        self.assertIn('**self**: Нет.', text)
+        self.assertEqual(self.path.read_bytes(), before)
 
     def test_file_modes_run_after_materials_outside_the_chain_event_loop(self):
         import file_modes
@@ -159,9 +211,42 @@ class BuiltinTests(unittest.TestCase):
         self.assertEqual((events[-1]["stage"], events[-1]["status"], events[-1]["detail"]), ("file-failed", "error", "Нет голоса"))
         self.assertEqual((results[-1].processor_id, results[-1].status), ("file-modes", "error"))
 
-    def test_imported_translation_waits_for_successful_clean(self):
+    def test_media_survives_clean_failure_with_monotone_progress(self):
         import file_modes
-        (self.session / "file-job.json").write_text(json.dumps({"modes": ["translate"]}))
+        (self.session / "file-job.json").write_text(json.dumps(
+            {"schema_version": 1, "modes": ["translate"], "target_language": "en"}))
+        def render(session, *, emit, **kwargs):
+            for stage in ("file:translate", "file:subtitles", "file:dub"):
+                for value in (0, .5, 1):
+                    emit(stage, value)
+            return ["out.mp4"]
+        with patch.object(file_modes, "run", render):
+            _, events = self.run_chain(None)
+        self.assertIn("file-complete", [e["stage"] for e in events])
+        progress = [e["progress"] for e in events]
+        self.assertEqual(progress, sorted(progress))
+        self.assertLess(max(progress), 1)
+
+    def test_subtitles_skip_meeting_and_keep_failure_percentage(self):
+        import file_modes
+        (self.session / "file-job.json").write_text(json.dumps(
+            {"schema_version": 1, "modes": ["translate", "subtitles"], "target_language": "en"}))
+        events = []
+        def interrupted(session, *, emit, **kwargs):
+            emit("file:translate", .5)
+            raise file_modes.FileModeError("Interrupted")
+        with patch.object(B, "build_runner") as runner, patch.object(file_modes, "run", interrupted):
+            asyncio.run(B.run_chain(self.session, session_id=self.raw["session_id"], run_id="test", emit=events.append))
+        runner.assert_not_called()
+        self.assertEqual(events[-1]["stage"], "file-failed")
+        self.assertEqual(events[-1]["progress"], events[-2]["progress"])
+        self.assertLess(events[-1]["progress"], .82)
+        self.assertEqual(events[-2]["stage_fraction"], .5)
+        self.assertEqual(self.path.read_bytes(), self.before)
+
+    def test_transcript_only_waits_for_successful_clean(self):
+        import file_modes
+        (self.session / "file-job.json").write_text(json.dumps({"schema_version": 1, "modes": [], "target_language": "en"}))
         with patch.object(file_modes, "run") as modes:
             results, events = self.run_chain(None)
         modes.assert_not_called()
@@ -174,7 +259,7 @@ class BuiltinTests(unittest.TestCase):
         import file_modes
         for modes, produced in (([], None), (["translate"], ["Перевод.en.md"])):
             with self.subTest(modes=modes):
-                (self.session / "file-job.json").write_text(json.dumps({"modes": modes}))
+                (self.session / "file-job.json").write_text(json.dumps({"schema_version": 1, "modes": modes, "target_language": "en"}))
                 # Exercise a real clean run and its dependency; only review fails.
                 with patch.object(B, "validate_review", side_effect=ValueError("fixture review unavailable")), \
                      patch.object(file_modes, "run", return_value=produced) as run_modes:
@@ -268,8 +353,8 @@ class BuiltinTests(unittest.TestCase):
                 results, events = self.run_chain(config)
                 self.assertEqual([r.status for r in results], ["error", "blocked"])
                 self.assertEqual(results[0].error["code"], reason)
-                self.assertEqual(events[-1]["status"], "error")
-                self.assertLess(events[-1]["progress"], 1)
+                self.assertEqual(events[-1]["status"], "complete")
+                self.assertEqual(events[-1]["progress"], 1)
                 self.assertTrue((self.session / "processors" / "review" / "status.json").is_file())
     def test_invalid_clean_blocks_review_without_publishing_clean(self):
         config = self.config("local"); self.http.bad_clean = True
@@ -308,11 +393,12 @@ class FullCLITests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name); self.session = self.root / "session"; self.session.mkdir()
         self.manifest, self.fixture = fixture(self.session)
+        (self.session / "live-text.jsonl").write_text(json.dumps({"session_id": self.manifest["session_id"], "id": "t1", "kind": "translation", "direction": "incoming", "text": "Yes, agreed.", "received_at_ms": 1234})+"\n")
         self.captures = {p.name: p.read_bytes() for p in self.session.iterdir()}
         self.config = self.root / "config.json"
         self.config.write_text(json.dumps({"schema_version": 1, "default_backend": "synthetic", "processors": [],
             "backends": {"synthetic": {"type": "subscription", "provider": "synthetic-cli", "model": "synthetic",
-                "command": [sys.executable, "-c", FAKE_CLI], "timeout_seconds": 4}}}))
+                "command": [sys.executable, "-c", 'import sys,json; sys.stdin.read(); print(json.dumps({"markdown":"## Учебный пример\\nYes, agreed. — сохранённый перевод."}))'], "timeout_seconds": 4}}}))
         self.env = dict(os.environ, VOICELAB_ALLOW_TEST_FIXTURES="1")
         self.env.pop("VOICE_LAB_PROCESSOR_CONFIG", None)
     def argv(self, config=True):
@@ -330,19 +416,19 @@ class FullCLITests(unittest.TestCase):
         self.assertEqual(events[-1]["stage"], "complete")
         self.assertTrue(all(e["progress"] < 1 and e["status"] != "complete" for e in events[:-1]))
         raw = (self.session / "transcript.json").read_bytes()
-        clean_status = self.session / "processors" / "clean" / "status.json"
-        before = clean_status.read_bytes()
+        learning_status = self.session / "processors" / "learning" / "status.json"
+        before = learning_status.read_bytes()
         second = self.run_cli(); self.assertEqual(second.returncode, 0, second.stderr)
         events = [json.loads(line) for line in second.stdout.splitlines()]
         self.assertIn("transcript-cached", [e["stage"] for e in events])
-        self.assertIn("processor:clean", [e["stage"] for e in events])
-        self.assertEqual(before, clean_status.read_bytes())
+        self.assertIn("processor:learning", [e["stage"] for e in events])
+        self.assertEqual(before, learning_status.read_bytes())
         self.assertEqual(raw, (self.session / "transcript.json").read_bytes()); self.assert_originals()
-    def test_no_configuration_is_error_with_raw_and_status_not_false_success(self):
-        result = self.run_cli(False); self.assertEqual(result.returncode, 2, result.stderr)
+    def test_no_configuration_keeps_core_complete_and_derivative_error_visible(self):
+        result = self.run_cli(False); self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.session / "transcript.json").exists())
-        end = json.loads(result.stdout.splitlines()[-1]); self.assertEqual(end["status"], "error"); self.assertLess(end["progress"], 1)
-        self.assertEqual(json.loads((self.session / "processors" / "clean" / "status.json").read_text())["error"]["code"], "backend_not_configured")
+        end = json.loads(result.stdout.splitlines()[-1]); self.assertEqual(end["status"], "complete"); self.assertEqual(end["progress"], 1)
+        self.assertEqual(json.loads((self.session / "processors" / "learning" / "status.json").read_text())["error"]["code"], "backend_not_configured")
         self.assert_originals()
     def test_lock_covers_auto_chain_not_just_asr(self):
         marker = self.root / "llm-started"

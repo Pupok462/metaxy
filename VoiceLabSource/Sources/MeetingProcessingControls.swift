@@ -480,9 +480,8 @@ struct MeetingTranscriptionControls: View {
                 Text(L10n.text("Автоматически")).tag(0)
                 ForEach(1...8, id: \.self) { Text(String($0)).tag($0) }
             }.font(SettingsPanelStyle.bodyFont)
-            VoiceSettingSwitch(title: "Сверять спорные места с LLM", icon: "person.2.badge.gearshape", value: $settings.reconcile)
             if !settings.message.isEmpty { Text(L10n.text(settings.message)).modifier(VoiceSettingNote()).textSelection(.enabled) }
-            Text(L10n.text("Модель распознавания и разделение голосов выбираются в «Записи встреч». Спорные реплики и слова сверяет выбранная модель обработки текста. Исходная запись сохраняется без изменений.")).modifier(VoiceSettingNote())
+            Text(L10n.text("Звонки распознаёт Whisper. Разделение голосов выбирается в «Записи встреч». Модель обработки текста делает только учебный разбор сохранённых переводов. Исходная запись и транскрипт сохраняются без изменений.")).modifier(VoiceSettingNote())
         }.padding(8)
     }
 }

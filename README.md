@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/57d8d23f-d60d-4083-8357-3ab51f84652a
 
 **Early development · Apple Silicon · macOS 15+ · GPLv3**
 
-The source installer builds Metaxy on your Mac and includes the virtual microphone and service Python. It does not download models or inference engines. Connect your own local or remote provider. There is **no signed, notarized public binary download yet**. See the [installation details](docs/install.md) and [release status](docs/release.md).
+The source installer builds Metaxy on your Mac and includes the virtual microphone and service Python. It includes a small local Silero VAD for original-audio catch-up; translation and transcription models and inference engines are not downloaded. Connect your own local or remote provider. There is **no signed, notarized public binary download yet**. See the [installation details](docs/install.md) and [release status](docs/release.md).
 
 ## Install on Mac
 
@@ -24,7 +24,7 @@ Run one command in Terminal (Bash, zsh or fish):
 bash -c 'bash <(curl -fsSL https://raw.githubusercontent.com/Pupok462/metaxy/main/install.sh)'
 ```
 
-**Apple Silicon · macOS 15+ target · 3 GB free build space.** Building requires macOS SDK 26+; the script opens Apple's tools installer if missing and explains when an update is needed. It verifies portable Python, builds/tests Metaxy, and creates a package containing the app and driver. Python is a small service dependency, not a model runtime; no Homebrew, Ollama, FFmpeg or model installation is performed. Source installation does not require a paid Apple Developer account. Runtime compatibility before macOS 26 has not yet been tested.
+**Apple Silicon · macOS 15+ target · 3 GB free build space.** This is temporary workspace, not the installed app size. Building requires macOS SDK 26+; the script opens Apple's tools installer if missing and explains when an update is needed. It verifies portable Python, builds/tests Metaxy, and creates a package containing the app and driver. Python is a small service dependency, not a model runtime; no Homebrew, Ollama, FFmpeg or model installation is performed. Source installation does not require a paid Apple Developer account. Runtime compatibility before macOS 26 has not yet been tested.
 
 macOS asks for an administrator password and permissions. Restart after installing the audio driver, then open **Metaxy** from Applications (`/Applications/Metaxy.app`). The installer refuses to replace a running Metaxy. Use `bash install.sh --prepare-only` to produce a package without installing it. [Full procedure, offline features and limitations →](docs/install.md)
 
@@ -77,7 +77,7 @@ Processing uses the providers and optional tools you configure. Automatic langua
 
 ### Bring your own API
 
-Connect a supported local server or remote service. Set the endpoint and model for each task; keep credentials in macOS Keychain. Metaxy does not bundle models or download them in the background.
+Connect a supported local server or remote service. Set the endpoint and model for each task; keep credentials in macOS Keychain. Provider models are supplied by the user; the small bundled Silero VAD handles only original-audio catch-up. Models are never downloaded in the background.
 
 <p align="center"><img src="docs/assets/metaxy-api-en.png" width="640" alt="Recognition API settings with a synthetic endpoint and model name" /></p>
 

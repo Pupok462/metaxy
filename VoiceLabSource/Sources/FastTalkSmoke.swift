@@ -15,7 +15,7 @@ import Foundation
         return data
     }
 
-    static func run(key:String,engine:VoiceEngine,monologue:Bool=false,progress:@escaping(String)->Void) async throws -> String {
+    static func run(key:String,engine:VoiceEngine,monologue:Bool=false,eleven:String="",textKey:String="",voice:String=elevenVoice,progress:@escaping(String)->Void) async throws -> String {
         guard engine.supportsWarmMicrophone else{throw CallError("Для теста нужна модель с быстрым переключением микрофона.")}
         let pcm=try monologue ? monologuePCM() : ProviderSmoke.rawPCM("ru")
         let flow=Flow(rendersAudio:false,engine:engine);flow.collectsAudio=true;flow.capture=FakeCapture();flow.direction = .outgoing
@@ -56,7 +56,7 @@ import Foundation
         guard flow.phase == .live,flow.snapshot().sent==0 else{throw CallError("Оригинал не изолирован от облака.")}
         progress("1/3 · Подключаем " + engine.model + " без PCM.")
         let began=ProcessInfo.processInfo.systemUptime
-        try await candidate.connect(key:key,language:"en",source:"ru")
+        try await candidate.connect(key:key,language:"en",source:"ru",eleven:eleven,textKey:textKey,voice:voice)
         try candidate.acceptFreshPreparedConnection()
         let handshake=ProcessInfo.processInfo.systemUptime-began
         guard flow.snapshot().sent==0 else{throw CallError("До тапа отправлялся звук.")}
@@ -64,7 +64,7 @@ import Foundation
         mark(.warmReady, held: false)
         mark(.holdDown, held: true)
         let tap=ProcessInfo.processInfo.systemUptime
-        guard flow.beginFastPending(),flow.adoptFastPrepared(candidate) else{throw CallError("Не удалось активировать готовый маршрут.")}
+        guard flow.beginFastPending(held:true),flow.adoptFastPrepared(candidate) else{throw CallError("Не удалось активировать готовый маршрут.")}
         let activation=ProcessInfo.processInfo.systemUptime-tap
         let epoch=gate.currentEpoch
         let zero=Data(repeating:0,count:960)
@@ -92,7 +92,7 @@ import Foundation
         var drained=false
         // A live final paragraph may still be arriving after ten seconds.
         // Distinguish active output from the transport's ten-second stall.
-        let tailBudget=monologue ? 40.0 : 20.0
+        let tailBudget=engine == .cascade ? 65.0 : monologue ? 40.0 : 20.0
         while ProcessInfo.processInfo.systemUptime-drainStart<tailBudget{
             try Task.checkCancellation()
             try put(zero,epoch:gate.currentEpoch,postRelease:true)

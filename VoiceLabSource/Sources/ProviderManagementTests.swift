@@ -146,21 +146,38 @@ import Foundation
               !CredentialProbeFailure.isDefinitiveDenial(URLError(.timedOut)),
               "auth denial distinguished from rate limit and timeout")
         let previous = lock.capabilityState(.openAI)
+        let lifecycleSuite = "local.metaxy.lifecycle.test." + UUID().uuidString
+        let lifecycleDefaults = UserDefaults(suiteName: lifecycleSuite)!
+        defer { lifecycleDefaults.removePersistentDomain(forName: lifecycleSuite) }
+        let lifecycleScope = StudioCredential.openAI.rawValue + "/"
+        let expiry = Date().addingTimeInterval(-86400)
+        let oldChecked = Date().addingTimeInterval(-7200)
+        CredentialLifecycleMetadata(fingerprint: CredentialLifecycleMetadata.fingerprint(key: lock.key, scope: lifecycleScope), expiresAt: expiry, source: .user, checkedAt: oldChecked)
+            .save(slot: StudioCredential.openAI.rawValue, defaults: lifecycleDefaults)
         do {
             let report = try await lock.revalidateModelCredential(.openAI, saveState: { _, _ in
                 check(false, "inconclusive revalidation does not overwrite old evidence")
-            }, probe: { _, _ in CredentialProbeReport(results: [.live: .issue(.transport(.timedOut)),
+            }, lifecycleDefaults: lifecycleDefaults, probe: { _, _ in CredentialProbeReport(results: [.live: .issue(.transport(.timedOut)),
                                                                .realtimeTranslate: .issue(.http(429))]) })
             check(report.inconclusive.contains(.live) && lock.capabilityState(.openAI) == previous &&
                   lock.credentialReady(.live), "transient failure preserves verified access")
+            let metadata = CredentialLifecycleMetadata.load(slot: StudioCredential.openAI.rawValue, key: lock.key, scope: lifecycleScope, defaults: lifecycleDefaults)
+            check(metadata?.expiresAt == expiry && metadata?.status() == .expired && (metadata?.checkedAt ?? oldChecked) > oldChecked,
+                  "timeout records latest attempt and preserves expired metadata")
         } catch { check(false, "inconclusive revalidation returns a separate result") }
 
         do {
-            try await lock.revalidateModelCredential(.openAI, saveState: { _, _ in }, probe: { _, _ in
-                CredentialProbeReport(results: [.live: .issue(.invalidKey)])
+            let event: [String: Any] = ["type": "error", "error": ["type": "authentication_error", "code": "invalid_api_key", "message": "synthetic"]]
+            let wrapped = ProviderSessionFailure.event(event, engine: .live)!
+            try await lock.revalidateModelCredential(.openAI, saveState: { _, _ in }, lifecycleDefaults: lifecycleDefaults, probe: { _, _ in
+                CredentialProbeReport(results: [.live: .issue(CredentialProbeFailure(wrapped))])
+
             })
             check(!lock.credentialReady(.live) && lock.capabilityState(.openAI)?.failed.contains(.live) == true &&
                   lock.key == "stored-fixture", "definitive denial revokes only capability evidence, not original key")
+            let metadata = CredentialLifecycleMetadata.load(slot: StudioCredential.openAI.rawValue, key: lock.key, scope: lifecycleScope, defaults: lifecycleDefaults)
+            check(metadata?.expiresAt == expiry && (metadata?.checkedAt ?? oldChecked) > oldChecked,
+                  "rejection preserves expiry and records latest attempt")
         } catch { check(false, "definitive rejection returns a result") }
 
         // A replacement selected from a particular model must preserve that
@@ -212,6 +229,10 @@ import Foundation
               CredentialProbeFailure(CallError("unexpected sensitive detail")) == .unexpectedResponse,
               "HTTP status is retained while arbitrary server text is discarded")
         let exhausted = CredentialProbeFailure(CallError("credit_balance_exhausted: test account has no credits"))
+        let quotaEvent: [String: Any] = ["type": "error", "error": ["type": "server_error", "code": "api_key_spend_limit_exceeded"]]
+        let quotaFailure = ProviderSessionFailure.event(quotaEvent, engine: .live)!
+        check(quotaFailure.recovery == .none && CredentialProbeFailure(quotaFailure) == .usageLimitExceeded,
+              "server_error with terminal spend limit does not reconnect and retains billing classification")
         check(exhausted == .creditsExhausted && !exhausted.isDefinitiveDenial &&
               CredentialProbeFailure(CallError("OpenAI streaming translation HTTP 429", providerCode: "credit_balance_exhausted")) == exhausted,
               "billing errors from WebSocket and HTTP preserve existing credential evidence")

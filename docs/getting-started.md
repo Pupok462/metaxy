@@ -27,6 +27,14 @@ open Metaxy.app
 
 Models are user-managed. Choose Apple speech where available, a compatible local/remote transcription API, or a local executable in **Models / Connections**. Install any local tools/models yourself. Speaker separation is optional and disabled for a fresh profile. Optional video/file conversions require separately installed FFmpeg/FFprobe. See [optional features](install.md#optional-features) and the [pipeline documentation](../VoiceLabSource/Transcriber/README.md).
 
+Call originals use local Whisper. To keep a compatible Whisper/sherpa tool set
+outside a compact app, place it in
+`~/Library/Application Support/LiveCallTranslator/ASRRuntime`. Keep its executables,
+libraries, VAD and diarization-model subdirectories together. An explicitly set
+`VOICE_LAB_ASR_RUNTIME` takes precedence; a complete bundled ASR runtime is checked
+before this user-managed folder. A service-only bundled Python does not hide the
+external tools. No tools or models are downloaded automatically.
+
 Development builds copy an ASR runtime only when explicitly supplied; they never discover and bundle models from other installed apps:
 
 ```bash

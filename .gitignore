@@ -59,6 +59,9 @@
 !/VoiceLabSource/Resources/Orbit.svg
 !/VoiceLabSource/Resources/Orbit-Blue.svg
 !/VoiceLabSource/Resources/Localizations.json
+!/VoiceLabSource/Resources/SileroVAD.mlmodel
+!/VoiceLabSource/Resources/SileroVAD.json
+!/VoiceLabSource/Resources/SileroVAD-LICENSE.txt
 !/VoiceLabSource/Resources/*.lproj/
 /VoiceLabSource/Resources/*.lproj/*
 !/VoiceLabSource/Resources/*.lproj/InfoPlist.strings
@@ -111,6 +114,7 @@
 !/MetaxyNativeDriver/**/*.md
 !/MetaxyNativeDriver/**/*.plist
 !/MetaxyNativeDriver/**/*.json
+!/MetaxyNativeDriver/LICENSE
 
 # Reviewed public community files and product illustration.
 !/README.ru.md
@@ -121,6 +125,8 @@
 !/.github/PULL_REQUEST_TEMPLATE.md
 !/.github/dependabot.yml
 !/.github/release.yml
+!/docs/assets/metaxy-interface.png
+!/docs/assets/social-preview.png
 !/VoiceLabSource/Resources/TestAudioProvenance.json
 
 # Reviewed shared development standards; generated adapters stay local.
@@ -132,13 +138,17 @@
 /.agentsmesh/rules/*
 !/.agentsmesh/rules/_root.md
 
-# Reviewed current native window screenshots
+# Reviewed public demo poster and native window screenshots
+!/docs/assets/metaxy-demo.jpg
+!/docs/assets/metaxy-conversations-en.png
 !/docs/assets/metaxy-captions-en.png
 !/docs/assets/metaxy-files-en.png
 !/docs/assets/metaxy-api-en.png
 !/docs/assets/metaxy-orbiz-en.gif
 !/docs/assets/metaxy-meetings-en.png
 !/docs/assets/metaxy-meetings-ru.png
+!/docs/assets/metaxy-conversations-ru.png
+!/docs/assets/metaxy-captions-ru.png
 !/docs/assets/metaxy-files-ru.png
 !/docs/assets/metaxy-api-ru.png
 

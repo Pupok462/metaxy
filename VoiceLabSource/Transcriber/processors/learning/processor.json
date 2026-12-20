@@ -1,0 +1,5 @@
+{
+  "id": "learning", "name": "Разбор переводов", "trigger": "auto",
+  "backend": "default", "prompt": {"file": "learning-v1.txt", "version": "learning-v1"},
+  "outputs": [{"file": "learning.json", "format": "json"}]
+}

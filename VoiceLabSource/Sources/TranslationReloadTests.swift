@@ -14,23 +14,31 @@ import Foundation
         let vm = Interpreter(defaults: defaults, languageStreamDriver: driver)
         vm.subtitlesEnabled = false; vm.listeningMode = .originalAndSubtitles; vm.outgoingMode = .original
         check(!vm.canReloadTranslation && !vm.reloadTranslation(now: 100) && steps.isEmpty, "idle action never starts a call")
-        _ = NSApplication.shared
-        let application = StudioApplication(vm: vm, defaults: defaults, presentationFixture: true)
-        let menu = NSMenu(); menu.autoenablesItems = false
-        application.menuNeedsUpdate(menu)
-        let title = L10n.text("Переподключить перевод")
-        check(menu.items.contains { $0.title == title && !$0.isEnabled }, "native status menu exposes a disabled action before the call")
-
+        let dispatchReload: () -> Void
+        if NativeUISmoke.hasWindowServer {
+            _ = NSApplication.shared
+            let application = StudioApplication(vm: vm, defaults: defaults, presentationFixture: true)
+            let menu = NSMenu(); menu.autoenablesItems = false
+            application.menuNeedsUpdate(menu)
+            let title = L10n.text("Переподключить перевод")
+            check(menu.items.contains { $0.title == title && !$0.isEnabled }, "native status menu exposes a disabled action before the call")
+            dispatchReload = {
+                application.menuNeedsUpdate(menu)
+                guard let index = menu.items.firstIndex(where: { $0.title == title }) else { check(false, "reload action exists"); return }
+                check(menu.items[index].isEnabled && menu.items[index].target === application, "failed or connecting streams keep the recovery action enabled")
+                menu.performActionForItem(at: index)
+            }
+        } else {
+            print("SKIP: native reload menu requires WindowServer, testing the action directly")
+            dispatchReload = { _ = vm.reloadTranslation(now: ProcessInfo.processInfo.systemUptime) }
+        }
         vm.active = true; vm.recordConsent = true; vm.manualMicrophone = true
         vm.inEngine = .qwen; vm.outEngine = .liveTechnical; vm.target = "ja"; vm.outTarget = "ru"
         vm.micUID = "qa-mic"; vm.virtualUID = "qa-loop"; vm.speakerUID = "qa-speaker"
         vm.inPhase = .failed; vm.outPhase = .connecting
         let source = vm.sourceSelection, session = vm.activitySessionID
-        application.menuNeedsUpdate(menu)
-        guard let index = menu.items.firstIndex(where: { $0.title == title }) else { check(false, "reload action exists"); return }
-        check(menu.items[index].isEnabled && menu.items[index].target === application, "failed or connecting streams keep the recovery action enabled")
-        menu.performActionForItem(at: index)
-        check(steps == ["close-in", "close-out", "open-out", "open-in"], "native menu dispatch closes both old streams before opening replacements; steps: \(steps); \(Wire.redactSecrets(vm.notice))")
+        dispatchReload()
+        check(steps == ["close-in", "close-out", "open-out", "open-in"], "reload closes both old streams before opening replacements; steps: \(steps); \(Wire.redactSecrets(vm.notice))")
         check(vm.active && vm.recordConsent && vm.activitySessionID == session && vm.sourceSelection == source,
               "session identity, source and recording consent survive")
         check(vm.inEngine == .qwen && vm.outEngine == .liveTechnical && vm.target == "ja" && vm.outTarget == "ru" &&

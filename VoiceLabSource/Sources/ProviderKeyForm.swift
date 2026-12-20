@@ -35,7 +35,7 @@ enum StudioCredential: String, CaseIterable, Hashable {
         switch self {
         case .openAI: return [.live, .realtimeTranslate, .captionASR, .responses]
         case .responses: return [.responses]
-        case .eleven: return [.elevenScribe, .elevenDialogue, .nativeDuplex]
+        case .eleven: return [.elevenScribe, .elevenTTS, .elevenDialogue, .nativeDuplex]
         default: return [.nativeDuplex]
         }
     }
@@ -49,7 +49,7 @@ enum StudioCredential: String, CaseIterable, Hashable {
             if engine == .openAICaptions { return [.captionASR] }
             return engine.isLive ? [.live] : []
         case .responses: return [.responses]
-        case .eleven: return engine.isCascade ? [.elevenScribe, .elevenDialogue] : [.nativeDuplex]
+        case .eleven: return engine.isCascade ? [.elevenScribe, engine == .cascade ? .elevenTTS : .elevenDialogue] : [.nativeDuplex]
         default: return [.nativeDuplex]
         }
     }
@@ -82,6 +82,7 @@ struct CredentialMutationStorage {
     let write: (StudioCredential, String?) throws -> Void
     let clearEvidence: (StudioCredential) -> Void
     let saveWorkspace: (String) -> Void
+    var lifecycleDefaults: UserDefaults? = nil
 
     static let system = Self(write: { slot, value in
         if let value {
@@ -91,7 +92,7 @@ struct CredentialMutationStorage {
     }, clearEvidence: { slot in
         if let engine = slot.validatedEngine { ProviderValidation.clear(engine: engine) }
         ProviderValidation.clearCapabilities(slot)
-    }, saveWorkspace: { UserDefaults.standard.set($0, forKey: "qwenWorkspace") })
+    }, saveWorkspace: { UserDefaults.standard.set($0, forKey: "qwenWorkspace") }, lifecycleDefaults: .standard)
 }
 
 @MainActor extension Interpreter {
@@ -115,7 +116,7 @@ struct CredentialMutationStorage {
             capabilityState(slot).map { required.isSubset(of: $0.passed) } ?? true
         }
         if engine.isCascade {
-            return permits(.eleven, [.elevenScribe, .elevenDialogue]) && permits(.responses, [.responses])
+            return permits(.eleven, StudioCredential.eleven.requiredCapabilities(for: engine)) && permits(.responses, [.responses])
         }
         if engine == .openAICaptions {
             return permits(.openAI, [.captionASR]) && permits(textKey.isEmpty ? .openAI : .responses, [.responses])
@@ -166,7 +167,7 @@ struct CredentialMutationStorage {
             capabilityState(slot).map { requirements.isSubset(of: $0.passed) } ?? false
         }
         if engine.isCascade {
-            return verified(.eleven, [.elevenScribe, .elevenDialogue]) && verified(.responses, [.responses])
+            return verified(.eleven, StudioCredential.eleven.requiredCapabilities(for: engine)) && verified(.responses, [.responses])
                 ? "Компоненты проверены · полный перевод не тестировался" : "Ключи сохранены · не все этапы проверены"
         }
         if engine == .openAICaptions {
@@ -195,6 +196,7 @@ struct CredentialMutationStorage {
         }
         try storage.write(slot, value == nil ? nil : new)
         if old != new || scopeChanged || value == nil {
+            storage.lifecycleDefaults?.removeObject(forKey: "credentialLifecycle." + slot.rawValue)
             storage.clearEvidence(slot)
             credentialCapabilities.removeValue(forKey: slot)
         }
@@ -208,7 +210,14 @@ struct CredentialMutationStorage {
     }
 
     private func applyCredentialReport(_ report: CredentialProbeReport, slot: StudioCredential, key: String, workspace: String,
-                                       saveState: ((CredentialCapabilityState, StudioCredential) -> Void)? = nil) {
+                                       saveState: ((CredentialCapabilityState, StudioCredential) -> Void)? = nil,
+                                       lifecycleDefaults: UserDefaults? = nil) {
+        let lifecycleScope = slot.rawValue + "/" + (slot == .qwen ? workspace : "")
+        let lifecycleStore = lifecycleDefaults ?? (saveState == nil ? UserDefaults.standard : nil)
+        var lifecycle = lifecycleStore.flatMap { CredentialLifecycleMetadata.load(slot: slot.rawValue, key: key, scope: lifecycleScope, defaults: $0) }
+            ?? CredentialLifecycleMetadata(fingerprint: CredentialLifecycleMetadata.fingerprint(key: key, scope: lifecycleScope))
+        lifecycle.checkedAt = Date()
+        if let lifecycleStore { lifecycle.save(slot: slot.rawValue, defaults: lifecycleStore) }
         let previous = capabilityState(slot)
         var passed = (previous?.passed ?? []).subtracting(report.failed).union(report.passed)
         let failed = (previous?.failed ?? []).subtracting(report.passed).union(report.failed)
@@ -272,6 +281,7 @@ struct CredentialMutationStorage {
     @discardableResult func revalidateModelCredential(_ slot: StudioCredential,
                                    onResult: ((CredentialCapability, CredentialProbeResult) -> Void)? = nil,
                                    saveState: ((CredentialCapabilityState, StudioCredential) -> Void)? = nil,
+                                   lifecycleDefaults: UserDefaults? = nil,
                                    probe: ((String, String) async throws -> CredentialProbeReport)? = nil) async throws -> CredentialProbeReport {
         guard canManageCredentials else { throw CallError("Дождись окончания сеанса или проверки.") }
         let key = self[keyPath: slot.field], workspace = qwenWorkspace
@@ -289,7 +299,7 @@ struct CredentialMutationStorage {
         }
         // No write to Keychain. Retain original key even after failure; a new
         // validation can restore the capability without asking for it again.
-        applyCredentialReport(report, slot: slot, key: key, workspace: workspace, saveState: saveState)
+        applyCredentialReport(report, slot: slot, key: key, workspace: workspace, saveState: saveState, lifecycleDefaults: lifecycleDefaults)
         return report
     }
 }
@@ -388,6 +398,11 @@ extension StudioCredential {
                     if event["message_type"] as? String == "session_started" { break }
                 }
             } onCancel: { ws.cancel(with: .goingAway, reason: nil) }
+        case .elevenTTS:
+            let session = credentialProbeSession()
+            defer { session.invalidateAndCancel() }
+            try await synth("Test.", target: "en", key: key, session: session,
+                            voice: ElevenVoiceSettings(defaults: .standard).voice(for: .outgoing)) { _ in }
         case .elevenDialogue:
             let session = credentialProbeSession()
             defer { session.invalidateAndCancel() }

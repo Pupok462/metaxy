@@ -29,14 +29,19 @@ import CoreAudio
         vm.microphoneAuthorization = { .denied }
         check(vm.firstStartBlocker?.id == .microphone && !vm.canStart, "a device does not imply microphone permission")
         vm.reportStartIssue(.microphone)
-        let hud = SystemHUD(), bridge = SystemHUDSessionBridge(vm: vm, hud: hud)
+        let hud = SystemHUD(rendersWindows: NativeUISmoke.hasWindowServer), bridge = SystemHUDSessionBridge(vm: vm, hud: hud)
         defer { hud.close() }
         var opened: CallReadiness.ID?
         hud.onFixReadiness = { opened = $0 }
         bridge.update()
         check(hud.store.entries.contains { $0.item.kind == .alert && $0.item.persistent }, "blocked launch remains visible")
-        let alert = hud.visibleWindows.compactMap { $0.contentView as? SystemHUDView }.first { $0.item.kind == .alert }
-        check(alert?.accessibilityPerformPress() == true && opened == .microphone, "whole notification opens the exact repair target")
+        if NativeUISmoke.hasWindowServer {
+            let alert = hud.visibleWindows.compactMap { $0.contentView as? SystemHUDView }.first { $0.item.kind == .alert }
+            check(alert?.accessibilityPerformPress() == true && opened == .microphone, "whole notification opens the exact repair target")
+        } else {
+            print("SKIP: native HUD press requires WindowServer, testing the registered action directly")
+            check(hud.performAction(.alert) && opened == .microphone, "notification action opens the exact repair target")
+        }
         vm.microphoneAuthorization = { .authorized }; bridge.update()
         check(vm.startIssue == nil && !hud.store.entries.contains { $0.item.kind == .alert }, "repair clears both checklist issue and notification")
         vm.reportStartIssue(.application, message: "Источник изменился. Повтори выбор."); bridge.update()

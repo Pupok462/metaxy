@@ -1,7 +1,7 @@
 """VoiceLab folder processor. Capture inputs are immutable; no legacy publish path.
 
 ASR reuses local whisper.cpp, sherpa, dictionary and quality algorithms.
-The public CLI then runs mandatory clean/review via the configured LLM backend.
+The core transcript is usable independently of optional LLM derivatives.
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ import alignment
 import diarization
 import pipeline
 import stt
+import utterances
 
 SCHEMA_VERSION = 1
 PROCESSOR = 'meeting-transcribe'
@@ -467,6 +468,8 @@ def make_segments(manifest, responses, legacy, dictionary, repair=True, keep_ech
         kept, counts['leak'] = pipeline.strip_leak(rows)
         keep_ids = {id(row) for row in kept}
         segments = [s for s, row in zip(segments, rows) if id(row) in keep_ids]
+    segments = [piece for segment in segments for piece in utterances.split(segment)]
+    segments.sort(key=lambda s: (s['start_ms'], s['track'], s['id']))
     if repair:
         for segment in segments:
             segment['text'] = pipeline.repair_text(segment['text_raw'], dictionary)
@@ -478,25 +481,16 @@ def make_segments(manifest, responses, legacy, dictionary, repair=True, keep_ech
 
 
 def make_turns(segments):
-    rows = [(s['start_ms'], s['end_ms'], s['speaker_id'], s['text']) for s in segments]
-    merged = pipeline.merge_turns(rows)
-    groups = []
-    for segment in segments:
-        if groups and groups[-1][0]['speaker_id'] == segment['speaker_id']:
-            groups[-1].append(segment)
-        else:
-            groups.append([segment])
-    return [{'start_ms': row[0], 'end_ms': row[1], 'speaker_id': row[2], 'text': row[3],
-             'segment_ids': [s['id'] for s in group]} for row, group in zip(merged, groups)]
+    return utterances.group_turns(segments)
 
 
 def markdown(transcript):
     names = {s['id']: s.get('name') or s.get('label') or s['id'] for s in transcript['speakers']}
-    lines = ['# Расшифровка VoiceLab', '', 'Производный экспорт transcript.json. Времена — часы сеанса.', '']
+    lines = ['# Транскрипт', '', 'Время от начала записи округлено до секунд. Пересечения речи сохранены.', '']
+    uncertain = {s['id'] for s in transcript['segments']
+                 if s.get('speaker_attribution', {}).get('method') == 'ambiguous'}
     for turn in transcript['turns']:
-        sec = turn['start_ms'] / 1000
-        stamp = f'{int(sec // 3600):02}:{int(sec // 60) % 60:02}:{sec % 60:06.3f}'
-        lines.append(f'[{stamp}] **{names[turn["speaker_id"]]}**: {turn["text"]}')
+        lines.extend([utterances.format_turn(turn, names, uncertain=bool(uncertain.intersection(turn['segment_ids']))), ''])
     return '\n'.join(lines) + '\n'
 
 
@@ -513,13 +507,10 @@ def health(manifest, folder, segments, legacy, counts):
         coverage.append({'track': track['id'], 'audio_ms': track['sample_count'] * 1000 / track['sample_rate'],
                          'first_ms': spans[0]['session_start_ms'], 'last_ms': spans[-1]['session_end_ms'],
                          'gap_ms': gap_ms, 'live_share': legacy.live_share(str(folder / track['file']))})
-    missing = [tid for tid in ORIGINALS if not any(t['id'] == tid for t in tracks)]
+    missing = [] if manifest.get('source') == 'manual_import' else [tid for tid in ORIGINALS if not any(t['id'] == tid for t in tracks)]
     if missing:
         alarms.append('Отсутствует оригинальная дорожка: ' + ', '.join(missing))
     unknown_clocks = unmapped_translation_tracks(manifest)
-    for track in unknown_clocks:
-        alarms.append('Тайминг перевода не подтверждён: ' + track['track']
-                      + '. WAV сохранён; ASR и привязка к репликам не выполнялись.')
     return {'schema_version': 1, 'rows': report, 'warnings': alarms, 'coverage': coverage,
             'missing_tracks': missing, 'filters': counts,
             'unmapped_translation_tracks': unknown_clocks,
@@ -577,6 +568,42 @@ def _store_json(parent, key, name, value):
             shutil.rmtree(temporary)
 
 
+def recognize_import(backend, path, track, work, report):
+    """Bound local Whisper memory and publish actual audio-clock progress."""
+    with wave.open(str(path), 'rb') as source:
+        rate, total = source.getframerate(), source.getnframes()
+        if total <= rate * 120:
+            return backend.transcribe(path, track, work)
+        merged = None
+        chunk = work / 'import-part.wav'
+        while source.tell() < total:
+            start = source.tell()
+            frames = source.readframes(rate * 120)
+            if not frames:
+                raise InvalidSession('truncated import')
+            # Prefer a quiet boundary in the last two seconds.
+            if source.tell() < total and source.getnchannels() == 1 and source.getsampwidth() == 2:
+                samples = memoryview(frames).cast('h')
+                step = max(1, rate // 50)
+                cut = min(range(len(samples) - step, len(samples) - 2 * rate, -step),
+                          key=lambda i: sum(abs(x) for x in samples[i:i+step]))
+                source.setpos(start + cut)
+                frames = frames[:cut * 2]
+            with wave.open(str(chunk), 'wb') as out:
+                out.setparams(source.getparams())
+                out.writeframes(frames)
+            part, _ = backend.transcribe(chunk, track, work)
+            if merged is None:
+                merged = dict(part, segments=[])
+            for row in part['segments']:
+                for item in [row, *row.get('words', [])]:
+                    item['start'] += start / rate
+                    item['end'] += start / rate
+                merged['segments'].append(row)
+            report(source.tell() / total)
+        return merged, []
+
+
 def process(folder, backend, legacy, args, emit, *, lock_held=False, diarizer=None):
     """ASR + shared diarization stage; public run_cli owns the lock across this and auto-processors.
 
@@ -601,7 +628,7 @@ def process(folder, backend, legacy, args, emit, *, lock_held=False, diarizer=No
             engine = diarization.Broken(str(exc))
         speakers_total = getattr(args, 'speakers', 0) or 0
         code = {name: digest_file(Path(__file__).with_name(name))
-                for name in ('voicelab.py', 'pipeline.py', 'transcribe.py', 'stt.py', 'alignment.py', 'diarization.py', 'captioning.py')}
+                for name in ('voicelab.py', 'pipeline.py', 'transcribe.py', 'stt.py', 'alignment.py', 'diarization.py', 'captioning.py', 'utterances.py')}
         asr_code = {name: code[name] for name in ('stt.py', 'transcribe.py', 'captioning.py')}
         options = {'repair': not args.no_repair, 'keep_echo': args.keep_echo, 'speakers': speakers_total}
         # Effective repair terms affect a revision, but machine-local config and
@@ -623,14 +650,20 @@ def process(folder, backend, legacy, args, emit, *, lock_held=False, diarizer=No
             responses, diarized, stage_record = {}, {}, {}
 
             def asr(track):
-                if manifest.get('original_import'):
-                    track = dict(track, caption_alignment=True)
+                # Word clocks must stay on the original audio timeline, including calls.
+                track = dict(track, caption_alignment=True)
                 key = hashlib.sha256(canonical({'audio': input_hashes[track['id']], 'backend': identity,
                                                 'track': {k: track.get(k) for k in ('id', 'language', 'mixed', 'caption_alignment')},
                                                 'code': asr_code, 'version': ASR_STAGE_VERSION})).hexdigest()[:24]
                 cached = _cached_json(stages['asr'] / key, 'response.json')
                 if cached is None:
-                    response, provided = backend.transcribe(folder / track['file'], track, work)
+                    if manifest.get('original_import') and (isinstance(backend, LocalBackend)
+                            or isinstance(getattr(backend, 'local', None), LocalBackend)):
+                        response, provided = recognize_import(
+                            backend, folder / track['file'], track, work,
+                            lambda f: progress('transcribe:' + tid, base + share * f, stage_fraction=f))
+                    else:
+                        response, provided = backend.transcribe(folder / track['file'], track, work)
                     value = {'response': response, 'provided_turns': [list(x) for x in provided]}
                     _store_json(stages['asr'], key, 'response.json', value)
                     cached = _cached_json(stages['asr'] / key, 'response.json') or value
@@ -658,7 +691,7 @@ def process(folder, backend, legacy, args, emit, *, lock_held=False, diarizer=No
                 base = 0.1 + i * share
                 kind = track_kind(track, separate_self)
                 record = {'strategy': 'full_track'}
-                progress('transcribe:' + tid, base)
+                progress('transcribe:' + tid, base, stage_fraction=0)
                 if kind == 'self':
                     key, value = asr(track)
                     result = diarization.diarize_track(engine, folder / track['file'], track, work,
@@ -719,9 +752,9 @@ def process(folder, backend, legacy, args, emit, *, lock_held=False, diarizer=No
                                      for tid, r in diarized.items()}
             if any(response.get('model_boundary_adjustments') for response, _ in responses.values()):
                 report['warnings'].append('Метки локальной модели за концом аудиофрагмента ограничены захваченным звуком; исходные границы сохранены в raw.json.')
-            analysis = {'status': 'disabled', 'reason': 'review belongs to the mandatory processor chain'}
+            analysis = {'status': 'disabled', 'reason': 'optional derivative processor'}
             processors = ['synthetic_fixture' if isinstance(backend, FixtureBackend) else getattr(backend, 'processor_name', 'whisper.cpp'),
-                          'collapse_loops', 'merge_turns', 'health_report']
+                          'collapse_loops', 'split_utterances', 'group_readable_turns', 'health_report']
             for source in sorted({r['source'] for r in diarized.values() if r['status'] in ('complete', 'reused_from_stt')}):
                 processors.append('diarization:' + source)
             processors.append(alignment.VERSION)
@@ -736,6 +769,7 @@ def process(folder, backend, legacy, args, emit, *, lock_held=False, diarizer=No
             transcript = {
                 'schema_version': SCHEMA_VERSION, 'session_id': sid, 'segments': segments,
                 'speakers': speakers, 'turns': make_turns(segments),
+                'quality': utterances.quality(segments, report, capture_tracks=manifest.get('source') != 'manual_import'),
                 'attribution_summary': {'by_method': methods, 'ambiguous_segments': ambiguous},
                 'provenance': {'processor': PROCESSOR, 'version': PROCESSOR_VERSION, 'run_id': run_id,
                                'input_digest': digest, 'models': identity, 'code_revisions': code,
@@ -796,7 +830,9 @@ def run_cli(args, legacy):
             backend = FixtureBackend(args.voicelab_test_fixture)
         else:
             backend = stt.Backend(stt.configuration(), legacy, args) if os.environ.get('METAXY_STT_CONFIG') else LocalBackend(legacy, args)
-        emit = lambda event: print(json.dumps(event, ensure_ascii=False, allow_nan=False), flush=True)
+        # Local Whisper redirects sys.stdout while running, including worker threads.
+        progress_stream = sys.stdout
+        emit = lambda event: print(json.dumps(event, ensure_ascii=False, allow_nan=False), file=progress_stream, flush=True)
         def asr_progress(event):
             if skip:
                 emit(event)
@@ -810,12 +846,21 @@ def run_cli(args, legacy):
             run = process(folder, backend, legacy, args, asr_progress, lock_held=True)
             if skip:
                 return 0
+            from meeting_exports import publish
+            call = not (folder / 'file-job.json').is_file()
+            publish(folder, [], call=call)  # Durable usable transcript before optional model work.
+            if getattr(args, 'voicelab_core_only', False):
+                if (folder / 'file-job.json').exists():
+                    raise InvalidSession('--voicelab-core-only is for call transcripts')
+                emit({'event': 'voicelab_progress', 'session_id': read_manifest(folder)['session_id'],
+                      'run_id': run.name, 'stage': 'complete', 'progress': 1, 'status': 'complete'})
+                return 0
             from builtin_processors import run_chain
             results = asyncio.run(run_chain(
                 folder, config_path=getattr(args, 'voicelab_processor_config', None) or os.environ.get('VOICE_LAB_PROCESSOR_CONFIG'),
                 dictionary=backend.dictionary, review_prompt=legacy.note_prompt(args.action), emit=emit,
-                session_id=read_manifest(folder)['session_id'], run_id=run.name, file_aligner=backend.transcribe))
-            return 0 if all(result.status == 'complete' for result in results) else 2
+                session_id=read_manifest(folder)['session_id'], run_id=run.name, file_aligner=backend.transcribe, call=call))
+            return 0 if not (folder / 'file-job.json').exists() or all(result.status == 'complete' for result in results) else 2
     except SessionBusy as exc:
         print(json.dumps({'event': 'voicelab_progress', 'status': 'error', 'stage': 'busy', 'progress': 0}), flush=True)
         print(str(exc), file=sys.stderr)

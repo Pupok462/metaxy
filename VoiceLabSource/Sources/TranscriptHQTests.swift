@@ -50,6 +50,18 @@ private actor HQFinalizationGate {
     }
     static func run() {
         func check(_ value: Bool, _ message: String) { SelfTests.assert(value, "Transcript HQ: " + message) }
+        var progressJob = TranscriptHQ.Job(id: UUID(), directory: URL(fileURLWithPath: "/"))
+        progressJob.updateEstimate(.init(stage: "file:translate", status: "running", fraction: 0.65, stageFraction: 0), now: 10)
+        progressJob.updateEstimate(.init(stage: "file:translate", status: "running", fraction: 0.75, stageFraction: 0.5), now: 20)
+        check(progressJob.estimate == "≈0:10", "phase estimate from measured speed")
+        progressJob.updateEstimate(.init(stage: "file:subtitles", status: "running", fraction: 0.85), now: 21)
+        check(progressJob.estimate.isEmpty, "reset estimate between stages")
+        for wasExpanded in [false, true] {
+            let surface = OrbSurface(expanded: wasExpanded)
+            surface.showSettings()
+            surface.finishFileSelection(wasExpanded: wasExpanded)
+            check(surface.drawer == nil && surface.expanded == wasExpanded, "accepted file restores prior wheel state")
+        }
         ringThroughput()
         let ring = TapRing(capacity: 16)
         func writeRing(_ stamp: Double?) {
@@ -144,6 +156,46 @@ private actor HQFinalizationGate {
             let profiles = try TranscriptHQDocument.json(settingsFile).0["backends"] as! [String: Any]
             check(MeetingProcessingRoute.allCases.allSatisfy { profiles[$0.backendID] != nil } && profiles["old"] != nil, "all processing routes retain separate profiles alongside existing custom backends")
             check(!MeetingProcessingSettings.automatic(defaults: settingsDefaults), "manual mode is saved independently of provider configuration")
+            let imports = try (0..<3).map { index -> ClosedCallRecording in
+                let folder = root.appendingPathComponent("queue-\(index)")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data("{}".utf8).write(to: folder.appendingPathComponent(FileJob.fileName))
+                return ClosedCallRecording(sessionID: UUID(), directory: folder, duration: 1, complete: true)
+            }
+            weak var observedQueue: TranscriptHQ?
+            var launches = [UUID]()
+            let queue = TranscriptHQ(configuration: {
+                if let active = observedQueue?.latest?.id { launches.append(active) }
+                if launches.count == 1, let queue = observedQueue {
+                    _ = queue.processManually(imports[1])
+                    _ = queue.processManually(imports[2])
+                    check(queue.queuedCount == 2 && queue.latest?.id == imports[0].sessionID, "queued imports preserve active HUD")
+                    check(!queue.processManually(imports[1]), "queued file cannot start twice")
+                }
+                throw CallError("synthetic launch failure")
+            })
+            observedQueue = queue
+            _ = queue.processManually(imports[0])
+            check(launches == imports.map { $0.sessionID } && queue.queuedCount == 0, "file FIFO advances after failure")
+            let export = imports[0]
+            let exportID = export.sessionID.uuidString
+            let materials = export.directory.appendingPathComponent("Материалы")
+            let subtitle = materials.appendingPathComponent("captions.srt")
+            let options = export.directory.appendingPathComponent(FileJob.fileName)
+            let transcript = export.directory.appendingPathComponent("transcript.json")
+            try writeJSON(["schema_version": 1, "session_id": exportID, "complete": true], export.directory.appendingPathComponent("manifest.json"))
+            try writeJSON(["schema_version": 1, "session_id": exportID, "segments": []], transcript)
+            try writeJSON(["modes": ["subtitles"]], options)
+            try writeJSON(["session_id": exportID, "files": ["captions.srt"],
+                           "job_sha256": TranscriptHQDocument.sha(Data(contentsOf: options)),
+                           "transcript_sha256": TranscriptHQDocument.sha(Data(contentsOf: transcript))],
+                          materials.appendingPathComponent(".file-modes.json"))
+            try Data("subtitle".utf8).write(to: subtitle)
+            let history = TranscriptHQ()
+            history.restoreHistory(in: root)
+            check(history.jobs[export.sessionID]?.fileDone == true, "restored media needs no meeting review")
+            try FileManager.default.removeItem(at: subtitle)
+            check(!FileJob.hasResult(in: export.directory, id: export.sessionID, clean: true), "missing export cannot restore success")
             var configReads = 0
             let manual = TranscriptHQ(configuration: { configReads += 1; throw CallError("synthetic manual launch") }, credential: { _ in nil }, automaticProcessing: { false })
             let manualRecording = ClosedCallRecording(sessionID: id, directory: writer.directory, duration: 6, complete: true)
@@ -231,6 +283,10 @@ private actor HQFinalizationGate {
             let nativeEnvironment = try nativeConfig.childEnvironment(allowsCloud: false, inherited: ["UNRELATED_KEY": "do-not-pass"], credential: { _ in nil })
             check(nativeEnvironment["METAXY_STT_CONFIG"] != nil && nativeEnvironment["UNRELATED_KEY"] == nil, "native STT is available without cloud consent and unrelated credentials")
             check(nativeEnvironment["METAXY_DIARIZATION_CONFIG"]?.contains("sherpaONNX") == true, "shared diarization reaches Python with native STT")
+            let callConfig = nativeConfig.forCall()
+            check(callConfig.stt?.adapter == .whisperCLI && callConfig.stt?.locale == "auto" && callConfig.stt?.incomingLocale == "auto",
+                  "call Whisper detects both original languages independently of directional locales")
+            check(callConfig.diarization.adapter == nativeConfig.diarization.adapter && !callConfig.reconcile, "call retains selected diarization adapter and disables text reconciliation")
             let frozenNative = try nativeConfig.frozen().0
             nativeConfig.stt?.locale = "de-DE"
             nativeConfig.diarization.adapter = "disabled"
@@ -243,6 +299,8 @@ private actor HQFinalizationGate {
             let environment = try config.childEnvironment(allowsCloud: true, inherited: ["PATH": "/usr/bin", "OPENAI_API_KEY": "inherited-secret", "VOICE_LAB_LLM_KEY_OTHER": "secret"], credential: { _ in "synthetic-secret" })
             check(environment["VOICE_LAB_LLM_KEY_OPENAI"] == "synthetic-secret" && environment["OPENAI_API_KEY"] == nil && environment["VOICE_LAB_LLM_KEY_OTHER"] == nil && !config.arguments(session: writer.directory).joined().contains("synthetic-secret"), "credentials are child-only, never argv or inherited keys")
             check((try? config.childEnvironment(allowsCloud: false, credential: { _ in "secret" })) == nil, "recording permission cannot authorize cloud analysis")
+            let callEnvironment = try config.forCall().childEnvironment(allowsCloud: false, credential: { _ in "must-not-use" })
+            check(callEnvironment["METAXY_CALL_LEARNING"] == "0" && callEnvironment["VOICE_LAB_LLM_KEY_OPENAI"] == nil, "optional call learning without cloud consent cannot block local ASR or receive a key")
             for backend: [String: Any] in [
                 ["type": "subscription", "provider": "synthetic", "command": ["synthetic"]],
                 ["type": "local", "base_url": "https://remote.example.test"],
@@ -271,7 +329,13 @@ private actor HQFinalizationGate {
             let speakers: [[String: Any]] = [["id": "self", "name": "Я", "source": "track"]]
             let raw: [String: Any] = ["schema_version": 1, "session_id": id.uuidString, "segments": [segment], "speakers": speakers]
             try writeJSON(raw, writer.directory.appendingPathComponent("transcript.json"))
+            let coreHistory = TranscriptHQ(configuration: { throw CallError("history must not run models") }, credential: { _ in nil })
+            coreHistory.restoreHistory(in: root)
+            check(coreHistory.jobs[id]?.complete == true && coreHistory.jobs[id]?.rawAvailable == true,
+                  "core transcript is ready in history before optional clean or review")
             let hash = TranscriptHQDocument.sha(try Data(contentsOf: writer.directory.appendingPathComponent("transcript.json")))
+            // Legacy imported-file derived versions retain their separate coverage.
+            try writeJSON([:], writer.directory.appendingPathComponent(FileJob.fileName))
             let failureStatus = writer.directory.appendingPathComponent("processors/clean/status.json")
             for (code, reason) in [("backend_not_configured", "Модель разбора не настроена"), ("unavailable", "Модель разбора недоступна"), ("timeout", "Модель разбора не ответила")] {
                 try writeJSON(["schema_version": 1, "session_id": id.uuidString, "processor_id": "clean", "status": "error", "transcript_version": hash, "error": ["code": code, "message": "must-not-echo-provider-output"]], failureStatus)
@@ -289,6 +353,11 @@ private actor HQFinalizationGate {
             try cleanOutput(cleanSegment)
             let valid = TranscriptHQDocument.read(session: writer.directory, sessionID: id)
             check(valid.cleanAvailable && valid.segments[0].raw != valid.segments[0].clean, "verified clean and original remain independently available")
+            try FileManager.default.removeItem(at: writer.directory.appendingPathComponent(FileJob.fileName))
+            let callDocument = TranscriptHQDocument.read(session: writer.directory, sessionID: id)
+            check(!callDocument.cleanAvailable && !callDocument.reconciled && callDocument.segments[0].clean == callDocument.segments[0].raw,
+                  "call history ignores legacy cleaned text and retains original ASR")
+            try writeJSON([:], writer.directory.appendingPathComponent(FileJob.fileName))
             cleanSegment["start_ms"] = 9_000; try cleanOutput(cleanSegment)
             check(!TranscriptHQDocument.read(session: writer.directory, sessionID: id).cleanAvailable, "clean timing tampering falls back to raw despite matching output hash")
             try cleanOutput(segment, run: "../outside")
@@ -459,7 +528,7 @@ private actor HQFinalizationGate {
                 }
                 guard let closed = vm.lastClosedRecording, let job = processing.latest, job.failed else { throw CallError("Consent probe did not terminate: " + name) }
                 let marker = closed.directory.appendingPathComponent("invocations.txt")
-                let shouldRun = unified || kind == "loopback"
+                let shouldRun = true // Local call ASR survives missing optional LLM consent.
                 guard FileManager.default.fileExists(atPath: marker.path) == shouldRun,
                       shouldRun || job.message.contains("Нет согласия") else { throw CallError("Consent boundary failed: " + name) }
                 if kind == "loopback" && !unified {
@@ -474,7 +543,7 @@ private actor HQFinalizationGate {
             }
         }
         try writeJSON(results, directory.appendingPathComponent("consent-evidence.json"))
-        return ["Real stop with legacy-only OpenAI grant denies API/subscription/remote-local/command and permits loopback", "Existing unified grant permits every selected route; local-only retry remains permitted"]
+        return ["Local call ASR starts with every saved optional backend, including without external consent", "Optional backend consent is checked independently; local-only retry remains permitted"]
     }
 
     static func consentRaceSmoke(directory: URL, python: URL) async throws -> [String] {
@@ -532,7 +601,7 @@ private actor HQFinalizationGate {
             guard let closed = vm.lastClosedRecording, closed.complete, let job = processing.latest, job.failed else { throw CallError("Delayed recording did not close: " + name) }
             let marker = closed.directory.appendingPathComponent("invocations.txt")
             let firstCount = (try? String(contentsOf: marker, encoding: .utf8).count) ?? 0
-            guard firstCount == (local ? 1 : 0), local || job.message.contains("Нет согласия") else { throw CallError("Revoked or missing consent launched external child: " + name) }
+            guard firstCount == 1 else { throw CallError("Optional consent blocked local call ASR: " + name) }
             let files = try FileManager.default.contentsOfDirectory(at: closed.directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "wav" || $0.lastPathComponent == "manifest.json" }
             let hashes = try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, TranscriptHQDocument.sha(try Data(contentsOf: $0))) })
             guard files.filter({ $0.pathExtension == "wav" }).count == 3,
@@ -544,7 +613,7 @@ private actor HQFinalizationGate {
                 try await Task.sleep(for: .milliseconds(10))
             }
             let retryCount = (try? String(contentsOf: marker, encoding: .utf8).count) ?? 0
-            let expected = quit ? 0 : firstCount + 1
+            let expected = firstCount + 1
             guard processing.latest?.failed == true, retryCount == expected,
                   try files.allSatisfy({ hashes[$0.lastPathComponent] == TranscriptHQDocument.sha(try Data(contentsOf: $0)) }) else { throw CallError("Explicit grant/restriction retry or WAV safety failed: " + name) }
             results.append(["case": name, "session_id": closed.sessionID.uuidString, "first_invocations": firstCount,
@@ -552,8 +621,8 @@ private actor HQFinalizationGate {
                             "hashes_after": try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, TranscriptHQDocument.sha(try Data(contentsOf: $0))) }), "status": "passed"])
         }
         try writeJSON(results, directory.appendingPathComponent("consent-races-evidence.json"))
-        return ["Delayed recording finish rechecks revoked consent before external launch; loopback remains available",
-                "Explicit retry accepts a new unified grant but cannot override app-quit restriction; WAV hashes unchanged"]
+        return ["Delayed recording finish keeps local ASR available after optional processing consent is revoked",
+                "Explicit retry preserves WAV hashes and does not override optional external-processing restrictions"]
     }
 
     static func screenshot(_ window: NSWindow, name: String, directory: URL) async throws {
@@ -625,10 +694,8 @@ import json,sys,time
 text=sys.stdin.read(); data=json.loads(text.split("INPUT_JSON:\n",1)[1]); time.sleep(1)
 assert data["meeting_context"]["live_text"]
 assert any(row["kind"]=="translation" and row["direction"]=="incoming" for row in data["meeting_context"]["live_text"])
-if data["dependency_outputs"]:
-    out={"markdown":"Синтетический разбор\n\nДоговорились о встрече завтра.\n\nПример для тренировки: «Договорились, встречаемся завтра»."}
-else:
-    out={"segments":[{"id":s["id"],"text":s["text"].capitalize()+"."} for s in data["transcript"]["segments"]]}
+assert "transcript" not in data and "dependency_outputs" not in data
+out={"markdown":"## Полезные выражения собеседника\nYes, agreed. — согласие. Цитата из сохранённого перевода; не языковая ошибка пользователя."}
 print(json.dumps(out,ensure_ascii=False))
 """#.utf8).write(to: command)
             let configFile = directory.appendingPathComponent("processor-config.json")
@@ -708,18 +775,18 @@ print(json.dumps(out,ensure_ascii=False))
             try await Task.sleep(for: .milliseconds(300))
             try await screenshot(controlHost, name: "completed-controls", directory: directory); captures.append("completed-controls.png")
             let document = TranscriptHQDocument.read(session: writer.directory, sessionID: closed.sessionID)
-            guard document.cleanAvailable, document.segments.count == 4, !document.review.isEmpty,
+            guard !document.cleanAvailable, !document.reconciled, document.segments.count == 4, !document.review.isEmpty,
                   document.liveText.contains(where: { $0.text == "Yes, agreed." }),
                   document.segments.filter({ $0.milliseconds == 1_250 }).count == 2,
                   document.segments.filter({ $0.milliseconds == 5_250 }).count == 2 else { throw CallError("Текст или совпадение часов не подтверждены.") }
             for file in immutable where hashes[file.lastPathComponent] != TranscriptHQDocument.sha(try Data(contentsOf: file)) { throw CallError("Обработчик изменил исходные WAV/manifest.") }
             processing.submit(closed)
             guard processing.jobs.count == 1 else { throw CallError("Повторное закрытие дублирует обработку.") }
-            checks += ["Production finishCallRecording → full public CLI → ASR → clean → review", "Two original tracks align at 1250 and 5250 ms; gap retained", "Translation PCM retained with unknown clock; no invented delta", "Raw WAV and manifest hashes unchanged", "Final HUD action opens exact folder with verified clean/raw/review", "Repeated closed session does not enqueue duplicate"]
+            checks += ["Production finishCallRecording → full public CLI → ASR → optional translation learning", "Two original tracks align at 1250 and 5250 ms; gap retained", "Translation PCM retained with unknown clock; no invented delta", "Raw WAV and manifest hashes unchanged", "Final HUD action opens exact folder with original ASR and learning", "Repeated closed session does not enqueue duplicate"]
             let translations = try String(contentsOf: writer.directory.appendingPathComponent("Материалы/Переводы.md"), encoding: .utf8)
             guard translations.contains("Yes, agreed."),
                   !NSApp.windows.contains(where: { ["Transcript HQ", "Встречи Между", "Встречи Between", "Встречи Metaxy", "Обработка встречи"].contains($0.title) && $0.isVisible }) else { throw CallError("Переводы не экспортированы или осталось старое окно встречи.") }
-            checks += ["Translations exported to meeting folder and passed to both LLM stages", "No standalone meeting, history or processing-settings window is created"]
+            checks += ["Translations exported to meeting folder and passed to optional learning", "No standalone meeting, history or processing-settings window is created"]
             for expected in [true, false] {
                 guard await pressButton("Обрабатывать после записи", in: controlHost) else { throw CallError("Нативное действие переключателя обработки недоступно.") }
                 // Observe the persisted state after MainActor has serviced
@@ -770,8 +837,7 @@ print(json.dumps(out,ensure_ascii=False))
             try await showControls(recordingControls)
             checks.append("All six orb connection forms reload and save independent profiles without a provider request; manual mode persists")
             try writeJSON(["hashes": hashes, "fractions": observed], directory.appendingPathComponent("pipeline-evidence.json"))
-            // Missing configuration still produces raw through the public CLI, then
-            // fails the mandatory processors. It must never become a green 100%.
+            // Missing optional configuration completes the call with original ASR.
             let absent = directory.appendingPathComponent("unconfigured.json")
             try writeJSON(["schema_version": 1, "backends": [:], "processors": []], absent); config.processors = absent
             defaults.set(true, forKey: MeetingProcessingSettings.automaticKey)
@@ -802,34 +868,52 @@ print(json.dumps(out,ensure_ascii=False))
             checks.append("Current owning callEnd clears recording and alert even when HQ job already exists; HQ card retained")
             for _ in 0..<600 {
                 bridge.update()
-                if processing.jobs[second.sessionID]?.failed == true { break }
+                if processing.jobs[second.sessionID]?.complete == true || processing.jobs[second.sessionID]?.failed == true { break }
                 try await Task.sleep(for: .milliseconds(100))
             }
-            guard let failed = processing.latest, failed.id == second.sessionID, failed.failed, failed.fraction < 1,
-                  FileManager.default.fileExists(atPath: second.directory.appendingPathComponent("transcript.json").path) else { throw CallError("Отсутствующий backend скрыт как успех.") }
+            guard let optional = processing.latest, optional.id == second.sessionID, optional.complete,
+                  !optional.failed, optional.rawAvailable,
+                  try TranscriptHQDocument.json(second.directory.appendingPathComponent("Материалы/.exports.json")).0["learning"] as? Bool == false else {
+                throw CallError("Отсутствие необязательной модели блокирует готовый транскрипт.")
+            }
             bridge.update()
             let latestHUD = hud.store.entries.filter { $0.item.kind == .callEnd }.map(\.item)
             bridge.consume(.callEnded(sessionID: closed.sessionID))
             bridge.consume(.processingProgress(.init(sessionID: closed.sessionID, fraction: 1, message: "stale activity completion")))
             bridge.update()
-            guard latestHUD.count == 1, latestHUD[0].tone == .warning,
+            guard latestHUD.count == 1, latestHUD[0].tone == .success,
                   hud.store.entries.filter({ $0.item.kind == .callEnd }).map(\.item) == latestHUD else { throw CallError("Старое событие Activity перезаписало актуальный HUD.") }
-            guard failed.rawAvailable, latestHUD[0].title == "Транскрипт готов, разбор нет",
-                  latestHUD[0].subtitle == "Модель разбора не настроена", latestHUD[0].button == "Открыть",
-                  !latestHUD[0].showsProgress else { throw CallError("HUD потерял частичный результат или причину ошибки.") }
-            if let panel = hud.visibleWindows.first(where: { ($0.contentView as? SystemHUDView)?.item.kind == .callEnd }) { try await screenshot(panel, name: "failed-ring", directory: directory); captures.append("failed-ring.png") }
-            checks += ["Missing backend: raw-ready warning, validated short reason and Open action", "Latest of multiple sessions owns HUD; no stale Activity completion overwrite"]
+            if let panel = hud.visibleWindows.first(where: { ($0.contentView as? SystemHUDView)?.item.kind == .callEnd }) { try await screenshot(panel, name: "optional-unavailable-ring", directory: directory); captures.append("optional-unavailable-ring.png") }
+            checks += ["Missing optional backend completes original ASR without a learning result", "Latest of multiple sessions owns HUD; no stale Activity completion overwrite"]
             let preservedFiles = try FileManager.default.contentsOfDirectory(at: second.directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "wav" || ["manifest.json", "transcript.json"].contains($0.lastPathComponent) }
             let preservedHashes = try Dictionary(uniqueKeysWithValues: preservedFiles.map { ($0.lastPathComponent, TranscriptHQDocument.sha(try Data(contentsOf: $0))) })
             func unchanged() throws -> Bool {
                 try preservedFiles.allSatisfy { preservedHashes[$0.lastPathComponent] == TranscriptHQDocument.sha(try Data(contentsOf: $0)) }
             }
             config.processors = configFile
-            // Revocation affects an explicit retry, even though the original
-            // request had a grant. No child is launched and raw/WAV are retained.
+            // Exercise Retry on a genuine core-process failure, independently of
+            // optional learning availability or external-processing consent.
+            let coreScript = config.script
+            let failingScript = directory.appendingPathComponent("mt-work/transcribe.py")
+            let invocationMarker = directory.appendingPathComponent("core-invocations.txt")
+            try FileManager.default.createDirectory(at: failingScript.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("import pathlib,sys\np=pathlib.Path(__file__).parents[1]/'core-invocations.txt'\np.write_text(p.read_text()+'x' if p.exists() else 'x')\nsys.exit(2)\n".utf8).write(to: failingScript)
+            config.script = failingScript
+            guard processing.reprocess(second.sessionID) else { throw CallError("Повторная обработка готового ASR недоступна.") }
+            for _ in 0..<200 {
+                if processing.latest?.failed == true { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            guard let failed = processing.latest, failed.failed, failed.rawAvailable, try unchanged() else { throw CallError("Ошибка распознавания не сохранила основной результат.") }
             defaults.set(false, forKey: Interpreter.automaticConsentKey)
-            guard processing.retry(second.sessionID), let revoked = processing.latest, revoked.failed,
-                  revoked.message.contains("Нет согласия"), revoked.rawAvailable, try unchanged() else { throw CallError("Отзыв согласия не остановил повтор внешнего backend.") }
+            guard processing.retry(second.sessionID), !processing.retry(second.sessionID) else { throw CallError("Локальный повтор заблокирован или дублирован.") }
+            for _ in 0..<200 {
+                if processing.latest?.failed == true { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            guard let revoked = processing.latest, revoked.failed, revoked.rawAvailable,
+                  try String(contentsOf: invocationMarker, encoding: .utf8) == "xx", try unchanged() else { throw CallError("Необязательное согласие заблокировало локальный повтор.") }
+            config.script = coreScript
             let revokedAttempt = revoked.attemptID
             defaults.set(true, forKey: Interpreter.automaticConsentKey)
             bridge.update()
@@ -870,7 +954,7 @@ print(json.dumps(out,ensure_ascii=False))
             bridge.update()
             if let panel = hud.visibleWindows.first(where: { ($0.contentView as? SystemHUDView)?.item.kind == .callEnd }) { try await screenshot(panel, name: "retried-ring", directory: directory); captures.append("retried-ring.png") }
             processing.open(second.sessionID)
-            guard TranscriptHQDocument.read(session: second.directory, sessionID: second.sessionID).cleanAvailable else { throw CallError("Повтор не открыл актуальный clean.") }
+            guard !TranscriptHQDocument.read(session: second.directory, sessionID: second.sessionID).segments.isEmpty else { throw CallError("Повтор не открыл основной транскрипт.") }
             try await Task.sleep(for: .milliseconds(300))
             guard openedFolders.last == second.directory,
                   processing.canReprocess(second.sessionID), await pressButton("Обработать снова", in: controlHost),
@@ -886,7 +970,7 @@ print(json.dumps(out,ensure_ascii=False))
             try writeJSON(["session_id": second.sessionID.uuidString, "hashes_before": preservedHashes,
                            "hashes_after": try Dictionary(uniqueKeysWithValues: preservedFiles.map { ($0.lastPathComponent, TranscriptHQDocument.sha(try Data(contentsOf: $0))) }),
                            "failed_attempt": failed.attemptID.uuidString, "revoked_attempt": revokedAttempt.uuidString, "completed_attempt": retry.attemptID.uuidString], directory.appendingPathComponent("retry-evidence.json"))
-            checks += ["Revoked unified consent denies external retry while preserving raw/WAV", "Orb Retry reloads selected config and completes full chain without duplicate", "Old attempt progress/finish cannot mutate or retire current attempt", "Retry preserves raw transcript, manifest and every WAV hash; successful job cannot retry"]
+            checks += ["Revoked optional consent permits local ASR retry while preserving raw/WAV", "Orb Retry reloads selected config and completes call processing without duplicate", "Old attempt progress/finish cannot mutate or retire current attempt", "Retry preserves raw transcript, manifest and every WAV hash; successful job cannot retry"]
             checks.append("Completed meeting has an explicit Reprocess action, deduplicates active attempts and preserves immutable originals")
             vm.active = false
             checks += try await consentSmoke(directory: directory.appendingPathComponent("consent"), python: config.python)

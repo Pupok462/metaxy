@@ -270,7 +270,14 @@ enum StreamingHTTP {
     }
     /// 0.4 s, 1.2 s; honours Retry-After but never waits longer than 3 s mid-call.
     static func delay(attempt: Int, retryAfter: String?) -> Double {
-        if let retryAfter, let seconds = Double(retryAfter.trimmingCharacters(in: .whitespaces)), seconds >= 0 { return min(3, seconds) }
+        if let retryAfter, let seconds = Double(retryAfter.trimmingCharacters(in: .whitespaces)), seconds.isFinite, seconds >= 0 { return seconds }
+        if let retryAfter {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
+            if let date = formatter.date(from: retryAfter) { return max(0, date.timeIntervalSinceNow) }
+        }
         return attempt == 0 ? 0.4 : 1.2
     }
     static func open(_ request: URLRequest, session: URLSession, label: String,
@@ -284,13 +291,16 @@ enum StreamingHTTP {
                 let http = response as? HTTPURLResponse
                 let status = http?.statusCode ?? -1
                 if status == 200 { return (stream, response) }
-                guard retryable(status: status), attempt + 1 < attempts else {
-                    defer { stream.task.cancel() }
-                    let code = diagnostic ? try await errorCode(in: stream) : nil
+                defer { if status != 200 { stream.task.cancel() } }
+                let code = try await errorCode(in: stream)
+                stream.task.cancel()
+                let terminal = ["insufficient_quota", "billing_hard_limit_reached", "billing_not_active", "invalid_api_key", "account_deactivated", "payment_required", "authentication_error", "permission_denied", "insufficient_permissions", "missing_scope", "credit_balance_exhausted", "organization_usage_limit_exceeded", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "api_key_spend_limit_exceeded"].contains(code?.lowercased() ?? "")
+                guard retryable(status: status), !terminal, attempt + 1 < attempts else {
                     throw CallError("\(label) HTTP \(status)", providerCode: code)
                 }
-                stream.task.cancel()
-                try await Task.sleep(for: .seconds(delay(attempt: attempt, retryAfter: http?.value(forHTTPHeaderField: "Retry-After"))))
+                let wait = delay(attempt: attempt, retryAfter: http?.value(forHTTPHeaderField: "Retry-After"))
+                guard wait <= 3 else { throw CallError("\(label) HTTP \(status): Retry-After \(wait)s exceeds the call retry budget", providerCode: code) }
+                try await Task.sleep(for: .seconds(wait))
             } catch let error where retryable(error) && attempt + 1 < attempts {
                 try await Task.sleep(for: .seconds(delay(attempt: attempt, retryAfter: nil)))
             }
@@ -310,7 +320,9 @@ enum StreamingHTTP {
             return nil // The HTTP status is still useful if the error body was interrupted.
         }
         let payload = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-        return (payload?["error"] as? [String: Any])?["code"] as? String
+        let error = payload?["error"] as? [String: Any]
+        let detail = payload?["detail"] as? [String: Any]
+        return error?["code"] as? String ?? error?["type"] as? String ?? detail?["status"] as? String ?? detail?["type"] as? String
     }
 }
 
@@ -398,14 +410,13 @@ struct StreamingPCMFramer {
 
 @MainActor enum StreamingVoiceProvider {
     static func synthesize(_ text: String, target: String, key: String, session: URLSession,
-                           emit: (Data) async throws -> Void) async throws {
+                           voice: String = elevenVoice, ownVoicePreset: Bool = false, emit: (Data) async throws -> Void) async throws {
         try Task.checkCancellation()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CallError("Empty TTS clause") }
-        let url = requestURL("https://api.elevenlabs.io/v1/text-to-speech/\(elevenVoice)/stream", query: [URLQueryItem(name: "output_format", value: "pcm_24000")])
-        let payload = ["text": text, "model_id": "eleven_v4_turbo", "language_code": target]
+        let request = try ElevenVoiceSettings.request(text: text, target: target, key: key, voice: voice, ownVoicePreset: ownVoicePreset)
         // Retries happen only before the response body is read; once PCM may
         // have reached the device a failure is never retried (no duplicates).
-        let (stream, response) = try await StreamingHTTP.open(httpRequest(url, header: "xi-api-key", key: key, payload: payload),
+        let (stream, response) = try await StreamingHTTP.open(request,
                                                               session: session, label: "Eleven v4 Turbo")
         let task = stream.task
         defer { task.cancel() }

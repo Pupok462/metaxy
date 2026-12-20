@@ -554,6 +554,12 @@ private final class CoachingResponse: URLProtocol {
                 check(menu.editingProvider && editor.capsule == panel && screen.contains(editor.captionSources) &&
                       !editor.captionSources.intersects(panel) && editor.captionSources.size == ModelProviderPage.key(.deepl).size,
                       "model key editor fits without moving the menu at \(hub)")
+                menu.modelSubmenu = .provider(.key(.openAI))
+                let tallEditor = menu.arrange(at: hub, in: screen)
+                check(menu.editingProvider && tallEditor.capsule == panel && screen.contains(tallEditor.captionSources) &&
+                      !tallEditor.captionSources.intersects(panel) && !tallEditor.captionSources.intersects(orb) &&
+                      tallEditor.captionSources.size == ModelProviderPage.key(.openAI).size,
+                      "tall model key editor fits without moving menu or covering orb at \(hub)")
             }}
         }
         let credentials = Interpreter()

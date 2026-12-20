@@ -19,6 +19,19 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / 'scripts/runtime-lock.json'
 MACHO_MAGIC = (b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf')
+PYTHON_LAYOUT = 'service-v1'
+# Only trim the newly extracted, pinned service runtime, never a user's Python.
+# Keep the standard library and extension modules used by the file/API backend.
+PYTHON_EXCLUSIONS = (
+    'include', 'lib/pkgconfig', '**/*.a',
+    'bin/pip*', 'bin/idle3*', 'bin/python*-config',
+    'lib/python3.12/config-*', 'lib/python3.12/ensurepip',
+    'lib/python3.12/idlelib', 'lib/python3.12/tkinter',
+    'lib/python3.12/site-packages/pip', 'lib/python3.12/site-packages/pip-*.dist-info',
+    'lib/python3.12/lib-dynload/_tkinter.*.so',
+    'lib/libtcl*.dylib', 'lib/tcl[0-9]*', 'lib/tk[0-9]*',
+    'lib/itcl[0-9]*', 'lib/thread[0-9]*',
+)
 
 
 def version_tuple(value):
@@ -92,6 +105,24 @@ def extract(archive, destination):
     return roots[0]
 
 
+def prune_python(destination):
+    """Remove build/package-manager/Tk tools from a new runtime; retain notices."""
+    python = destination / 'python'
+    for pattern in PYTHON_EXCLUSIONS:
+        for path in sorted(python.glob(pattern)):
+            if path.is_dir() and not path.is_symlink():
+                for notice in path.rglob('*'):
+                    if (notice.is_file() and not notice.is_symlink()
+                            and any(word in notice.name.lower()
+                                    for word in ('licens', 'copying', 'copyright', 'notice', 'authors'))):
+                        target = python / 'licenses/omitted-components' / notice.relative_to(python)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(notice, target)
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+
+
 def assemble(destination, cache):
     """Only Python for the API/file pipeline. No models, inference engines or package managers."""
     lock = json.loads(LOCK.read_text())
@@ -101,12 +132,7 @@ def assemble(destination, cache):
         work = Path(temporary)
         python = extract(archive, work / 'python')
         shutil.copytree(python, destination / 'python', symlinks=True, copy_function=clone)
-        # Exclude build-only headers and static archives; retain Python/component licenses.
-        for path in (destination / 'python/include', destination / 'python/lib/pkgconfig'):
-            if path.exists():
-                shutil.rmtree(path)
-        for path in (destination / 'python').rglob('*.a'):
-            path.unlink()
+        prune_python(destination)
         finalize(destination, lock, work / 'empty-home')
 
 
@@ -122,10 +148,12 @@ def finalize(destination, lock, empty_home):
                    'TMPDIR': tempfile.gettempdir()}
     empty_home.mkdir(exist_ok=True)
     run(destination / 'python/bin/python3', '-I', '-B', '-c',
-        'import ssl,sqlite3,asyncio,urllib.request; print("Bundled Python OK")', env=environment)
+        'import ssl,sqlite3,asyncio,urllib.request,ctypes,concurrent.futures,multiprocessing; '
+        'print("Bundled Python OK")', env=environment)
     shutil.copy2(LOCK, destination / 'runtime-lock.json')
     manifest = {'schema_version': 1, 'profile': 'application-macos-arm64',
                 'python_available': True, 'models_included': False,
+                'python_layout': PYTHON_LAYOUT,
                 'minimum_macos': minimum_macos(destination), 'assets': lock['assets'],
                 'files': {p.relative_to(destination).as_posix(): sha(p) for p in sorted(destination.rglob('*'))
                           if p.is_file() and p.relative_to(destination).as_posix() not in ('app-runtime.json', 'runtime.json')}}

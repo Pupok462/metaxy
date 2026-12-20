@@ -105,9 +105,30 @@ enum StickyOrbGeometry {
                         avoiding obstacle: CGRect, in screen: CGRect) -> CGRect {
         let safe = screen.insetBy(dx: 3, dy: 3)
         let anchor = CGPoint(x: parent.midX, y: anchorY)
-        return best(size: size, source: parent, anchor: anchor, safe: safe,
-                    gap: submenuGap, obstacles: [obstacle.insetBy(dx: -3, dy: -3)],
-                    childTopInset: min(size.height / 2, 16))
+        let result = best(size: size, source: parent, anchor: anchor, safe: safe,
+                          gap: submenuGap, obstacles: [obstacle.insetBy(dx: -3, dy: -3)],
+                          childTopInset: min(size.height / 2, 16))
+        if result.size == size { return result }
+        // Subtracting an obstacle fragments free space into rectangles. A large
+        // editor can span those fragments without intersecting the obstacle.
+        let xs = [parent.maxX + submenuGap, parent.minX - submenuGap - size.width,
+                  safe.minX, safe.maxX - size.width,
+                  obstacle.maxX + 3, obstacle.minX - 3 - size.width]
+        let ys = [anchorY - size.height + 16, parent.maxY + submenuGap,
+                  parent.minY - submenuGap - size.height, safe.minY, safe.maxY - size.height,
+                  obstacle.maxY + 3, obstacle.minY - 3 - size.height]
+        var candidates: [CGRect] = []
+        for x in xs { for y in ys {
+            let frame = CGRect(x: min(max(x, safe.minX), safe.maxX - size.width),
+                               y: min(max(y, safe.minY), safe.maxY - size.height),
+                               width: size.width, height: size.height)
+            if safe.contains(frame) && !frame.intersects(parent) && !frame.intersects(obstacle.insetBy(dx: -3, dy: -3)) {
+                candidates.append(frame)
+            }
+        }}
+        return candidates.min { a, b in
+            hypot(a.midX - anchor.x, a.maxY - anchor.y) < hypot(b.midX - anchor.x, b.maxY - anchor.y)
+        } ?? result
     }
 
     private static func best(size: CGSize, source: CGRect, anchor: CGPoint,

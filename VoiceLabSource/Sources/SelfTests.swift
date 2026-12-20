@@ -11,6 +11,7 @@ enum SelfTests {
     static func assert(_ value:Bool,_ label:String){guard value else{FileHandle.standardError.write(Data("FAIL: \(label)\n".utf8));exit(1)};print("PASS: \(label)")}
     @MainActor static func run(){
         FirstLaunchTests.run()
+        ElevenVoiceTests.run()
         SourceBornMotionTests.run()
         HiddenOrbSourceMotionTests.run()
         VirtualMicrophoneTests.run()
@@ -44,7 +45,7 @@ enum SelfTests {
         PinchExpansionTests.run()
         DeepLExpansionTests.run()
         SonioxExpansionTests.run()
-        assert(VoiceEngine.liveChoices == [.live,.liveTechnical,.translate,.streamingCascadeWS,.pinch,.qwen,.soniox,.deepl,.byteplus,.elevenNative],"profile chooser exposes the optional fast translation model")
+        assert(VoiceEngine.liveChoices == [.live,.liveTechnical,.translate,.cascade,.streamingCascadeWS,.pinch,.qwen,.soniox,.deepl,.byteplus,.elevenNative],"profile chooser exposes the optional fast translation model")
         assert(VoiceProfile.visibleChoices.map{$0.incoming} == VoiceEngine.liveChoices,"profile whitelist matches chooser engine list")
         CopilotPolicyTests.run()
         MeetingDetectionTests.run()
@@ -58,6 +59,7 @@ enum SelfTests {
         IncomingCaptureTests.run()
         FastTalkPolicyTests.run()
         OriginalCatchUpFIFOTests.run()
+        OriginalPauseVADTests.run()
         BackendHardeningTests.run()
         OrbJellyTests.run()
         OrbJellyTests.nativeFileDrop()

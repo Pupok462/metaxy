@@ -27,6 +27,7 @@ struct SelectableModel: Identifiable {
         .init(engine: .live, name: "GPT-Live", purpose: .voiceTranslation),
         .init(engine: .liveTechnical, name: "Technical GPT-Live", purpose: .voiceTranslation),
         .init(engine: .translate, name: "Realtime Translate", purpose: .voiceTranslation),
+        .init(engine: .cascade, name: "ElevenLabs · свой голос", purpose: .voiceTranslation),
         .init(engine: .streamingCascadeWS, name: "ElevenLabs WS", purpose: .voiceTranslation),
         .init(engine: .pinch, name: "Pinch Relay 2", purpose: .voiceTranslation),
         .init(engine: .qwen, name: "Qwen 3.8 LiveTranslate", purpose: .voiceTranslation),
@@ -54,7 +55,7 @@ enum VoiceEngine:String,CaseIterable,Identifiable {
     // alongside unreviewed candidates; preserve all codecs for benchmark/CLI.
     static var liveChoices: [VoiceEngine] { SelectableModel.choices(for: .voiceTranslation).map(\.engine) }
     var chooserName: String { SelectableModel.catalog.first { $0.engine == self }?.name ?? title }
-    var supportsWarmMicrophone: Bool { isLive || self == .translate }
+    var supportsWarmMicrophone: Bool { isLive || self == .translate || self == .cascade }
     // Earlier releases deliberately ignored stored "translate" selections.
     // Only an explicit selection in the current chooser opts this direction in.
     var selectionKey: String { self == .translate ? "fastRealtimeTranslate" : rawValue }
@@ -62,7 +63,7 @@ enum VoiceEngine:String,CaseIterable,Identifiable {
     var isStreamingCascade:Bool{self == .streamingCascade || self == .streamingCascadeWS}
     var isLive:Bool{self == .live || self == .liveExpressive || self == .liveTechnical}
     var benchmarkID:String{self == .streamingCascadeWS ? "streaming-cascade-ws" : self == .liveTechnical ? "gpt-live-1.1-technical" : self == .streamingCascade ? "streaming-cascade" : self == .liveExpressive ? "gpt-live-1.1-expressive" : model}
-    var title:String{if self == .openAICaptions{return "OpenAI · потоковые субтитры"};if let expansion{return expansion.model};if let external{return external.model};if self == .streamingCascadeWS{return "Потоковый каскад WS · эксперимент"};if self == .liveTechnical{return "GPT-Live · Технический словарь (тест)"};if self == .streamingCascade{return "Потоковый каскад · эксперимент"};if self == .cascade{return "ElevenLabs (старый каскад)"};return self == .liveExpressive ? "GPT-Live 1.1 · живой голос" : (isLive ? "Точный (GPT-Live)" : "GPT Realtime Translate · скорость")}
+    var title:String{if self == .openAICaptions{return "OpenAI · потоковые субтитры"};if let expansion{return expansion.model};if let external{return external.model};if self == .streamingCascadeWS{return "Потоковый каскад WS · эксперимент"};if self == .liveTechnical{return "GPT-Live · Технический словарь (тест)"};if self == .streamingCascade{return "Потоковый каскад · эксперимент"};if self == .cascade{return "ElevenLabs · свой голос"};return self == .liveExpressive ? "GPT-Live 1.1 · живой голос" : (isLive ? "Точный (GPT-Live)" : "GPT Realtime Translate · скорость")}
     var model:String{if self == .openAICaptions{return "gpt-live-transcribe / gpt-4.1-mini"};if let expansion{return expansion.model};if let external{return external.model};if self == .streamingCascadeWS{return "streaming / scribe_v3_live / gpt-4.1-mini / eleven_v4_turbo (TTD WS)"};if self == .streamingCascade{return "streaming / scribe_v3_live / gpt-4.1-mini / eleven_v4_turbo"};if self == .cascade{return "scribe_v3_live / gpt-4.1-mini / eleven_v4_turbo"};return isLive ? "gpt-live-1.1" : "gpt-realtime-translate"}
     // Realtime Translate consumes 200-ms frames; GPT-Live accepts
     // continuous raw PCM and benefits from a smaller (40-ms) send cadence.

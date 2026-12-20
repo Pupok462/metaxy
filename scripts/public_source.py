@@ -28,18 +28,24 @@ REQUIRED = (
     'VoiceLabSource/Resources/Orbit.svg', 'VoiceLabSource/Resources/Orbit-Blue.svg',
     'VoiceLabSource/Resources/Metaxy-Black.icns', 'docs/assets/Orbit.png', 'docs/assets/Orbit-Black.png',
     'VoiceLabSource/Resources/Localizations.json',
+    'VoiceLabSource/Resources/SileroVAD.mlmodel', 'VoiceLabSource/Resources/SileroVAD.json',
+    'VoiceLabSource/Resources/SileroVAD-LICENSE.txt',
     'scripts/public_source.py', 'scripts/review_monitor.py', '.github/workflows/ci.yml',
     'VoiceLabSource/Resources/TestAudioProvenance.json', 'scripts/generate_test_audio.py',
 )
-OPTIONAL = ('LICENSE.md',
+OPTIONAL = ('LICENSE.md', 'docs/assets/metaxy-interface.png', 'docs/assets/social-preview.png',
+            'docs/assets/metaxy-demo.jpg',
+            'docs/assets/metaxy-conversations-en.png',
             'docs/assets/metaxy-orbiz-en.gif',
             'docs/assets/metaxy-captions-en.png',
             'docs/assets/metaxy-files-en.png',
+            'docs/assets/metaxy-api-en.png',
             'docs/assets/metaxy-meetings-en.png',
             'docs/assets/metaxy-meetings-ru.png',
+            'docs/assets/metaxy-conversations-ru.png',
+            'docs/assets/metaxy-captions-ru.png',
             'docs/assets/metaxy-files-ru.png',
-            'docs/assets/metaxy-api-ru.png',
-            'docs/assets/metaxy-api-en.png')
+            'docs/assets/metaxy-api-ru.png')
 PATTERNS = ('VoiceLabSource/Sources/*.swift', 'VoiceLabSource/Resources/*.lproj/InfoPlist.strings', 'VoiceLabSource/Transcriber/*.py',
             'VoiceLabSource/Transcriber/*.md', 'VoiceLabSource/Transcriber/processors/*/*.json',
             'VoiceLabSource/Transcriber/processors/*/*.txt', 'VoiceLabSource/Transcriber/tests/*.py',
@@ -92,6 +98,7 @@ def check(root: Path) -> list[Path]:
     approved = files(root)
     errors = []
     errors.extend(check_audio(root))
+    errors.extend(check_vad(root))
     for path in approved:
         rel = str(path.relative_to(root))
         if not path.is_file() or path.is_symlink() or any(p.is_symlink() for p in path.parents if p != root and root in p.parents):
@@ -115,6 +122,22 @@ def check(root: Path) -> list[Path]:
     if errors:
         raise ValueError('\n'.join(errors))
     return approved
+
+
+def check_vad(root: Path) -> list[str]:
+    """Only this pinned, licensed VAD is bundled; arbitrary models remain excluded."""
+    resources = root / 'VoiceLabSource/Resources'
+    try:
+        ledger = json.loads((resources / 'SileroVAD.json').read_text())
+        if ledger['file'] != 'SileroVAD.mlmodel' or ledger['license'] != 'MIT':
+            return ['VAD provenance must identify the approved MIT model']
+        if hashlib.sha256((resources / ledger['file']).read_bytes()).hexdigest() != ledger['sha256']:
+            return ['SileroVAD.mlmodel differs from provenance SHA-256']
+        if 'Permission is hereby granted' not in (resources / 'SileroVAD-LICENSE.txt').read_text():
+            return ['Silero VAD upstream MIT license is missing']
+        return []
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return [f'Invalid VAD provenance: {error}']
 
 
 def check_audio(root: Path) -> list[str]:

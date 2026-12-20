@@ -47,9 +47,13 @@ import AppKit
         check(store.entries.count == 1 && store.entries.first?.deadline == nil, "alert persists beyond ordinary deadlines")
         store.dismiss(.alert)
         check(store.entries.isEmpty, "resolved alert explicitly dismisses")
-        geometry()
         placement()
-        productionCopy()
+        if NativeUISmoke.hasWindowServer {
+            geometry()
+            productionCopy()
+        } else {
+            print("SKIP: HUD view geometry and SF Symbols require WindowServer")
+        }
         check(!TranslationDropSound.enabled(NSNumber(value: false)) && TranslationDropSound.enabled(NSNumber(value: true)) && TranslationDropSound.enabled(nil), "interface sound preference respects disabled and absent values")
         soundPreferences()
         for resource in ["drop-on", "drop-off"] {
@@ -392,7 +396,7 @@ import AppKit
         defer { defaults.removePersistentDomain(forName: suite) }
         let processing = TranscriptHQ(configuration: { throw CallError("synthetic ASR failure") }, automaticProcessing: { true })
         let vm = Interpreter(defaults: defaults, transcriptHQ: processing)
-        let hud = SystemHUD(), bridge = SystemHUDSessionBridge(vm: vm, hud: hud)
+        let hud = SystemHUD(rendersWindows: NativeUISmoke.hasWindowServer), bridge = SystemHUDSessionBridge(vm: vm, hud: hud)
         defer { hud.close() }
         let recording = ClosedCallRecording(sessionID: UUID(), directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), duration: 2, complete: true)
         processing.submit(recording)

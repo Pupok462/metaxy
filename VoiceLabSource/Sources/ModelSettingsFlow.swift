@@ -145,6 +145,7 @@ enum ModelSettingsPage: Hashable {
             switch page {
             case .providers: return "Облачный сервис"
             case .actions: return "Подключение модели"
+            case .ownVoice: return "Голос ElevenLabs"
             case .manage(let provider): return provider.rawValue
             case .key(let slot, _): return slot.displayName
             case .revalidate(let slot): return "Проверка · " + slot.displayName

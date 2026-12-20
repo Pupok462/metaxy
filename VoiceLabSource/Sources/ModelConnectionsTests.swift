@@ -14,6 +14,7 @@ import Foundation
         var keys: [String: String] = [:]
         do {
             try settingsFlow(check: check)
+            try lifecycleOverrides(check: check)
             let localAdapter: STTAdapterKind = .appleSpeech
             check(try ModelConnectionsStore.sttConfiguration(for: .dictation, defaults: defaults).adapter == localAdapter, "new dictation uses installed local speech backend")
             check(try ModelConnectionsStore.sttConfiguration(for: .meetingTranscription, defaults: defaults).adapter == localAdapter, "new meeting uses installed local speech backend")
@@ -46,6 +47,20 @@ import Foundation
             try store.save(first, key: "fixture-first")
             var second = first; second.id = UUID(); second.name = "Personal"
             try store.save(second, key: "fixture-second")
+            let lifecycleNow = Date(timeIntervalSince1970: 1_700_000_000)
+            let lifecycle = CredentialLifecycleMetadata(fingerprint: CredentialLifecycleMetadata.fingerprint(key: "fixture-first", scope: "workspace-a"), expiresAt: lifecycleNow.addingTimeInterval(86400 * 30), source: .user, observedAt: lifecycleNow, checkedAt: lifecycleNow)
+            check(lifecycle.matches(key: "fixture-first", scope: "workspace-a") && !lifecycle.matches(key: "fixture-first", scope: "workspace-b") && !lifecycle.matches(key: "fixture-other", scope: "workspace-a"), "lifecycle is bound to exact key and scope")
+            check(lifecycle.status(now: lifecycleNow) == .future && lifecycle.status(now: lifecycleNow.addingTimeInterval(86400 * 31)) == .expired, "explicit date controls future and expired state")
+            let unknown = CredentialLifecycleMetadata(fingerprint: lifecycle.fingerprint)
+            check(unknown.status(now: lifecycleNow) == .unknown, "missing expiry remains unknown")
+            let lifecycleRoundtrip = try JSONDecoder().decode(CredentialLifecycleMetadata.self, from: JSONEncoder().encode(lifecycle))
+            check(lifecycleRoundtrip == lifecycle && lifecycleRoundtrip.source == .user, "expiry and provenance round trip")
+            let legacyRecord = try JSONDecoder().decode(ModelConnectionRecord.self, from: JSONEncoder().encode(first))
+            check(legacyRecord.lifecycle == nil, "legacy connection without expiry decodes unknown")
+            var withLifecycle = store.document.connections.first { $0.id == first.id }!
+            withLifecycle.lifecycle = lifecycle
+            try store.save(withLifecycle)
+            check(store.document.connections.first { $0.id == first.id }?.lifecycle == lifecycle, "metadata saves without replacing key")
             let savedFirst = store.document.connections.first { $0.id == first.id }!
             let savedSecond = store.document.connections.first { $0.id == second.id }!
             check(savedFirst.keychainReference != savedSecond.keychainReference && keys.count == 2, "same provider has independent credentials")
@@ -62,6 +77,7 @@ import Foundation
             let next = try ModelConnectionsStore.sttConfiguration(for: .dictation, defaults: defaults)
             check(next.model == "new-speech-model" && running.model == "speech-model", "operation snapshot survives later edits")
             check(next.keychainReference != running.keychainReference && keys[running.keychainReference!] == "fixture-first", "rotation preserves old operation credential")
+            check(store.document.connections.first { $0.id == first.id }?.lifecycle == nil, "successful key replacement clears old expiry")
             let keyCount = keys.count
             try store.save(store.connection(for: "dictation")!)
             check(keys.count == keyCount, "blank key preserves current credential")
@@ -109,11 +125,29 @@ import Foundation
             rejects("nonfinite timeout rejected") { try store.save(command) }
             command.timeoutSeconds = 10; command.locale = "ru RU"
             rejects("invalid locale rejected") { try store.save(command) }
+            var rollbackKeys: [String: String] = [:]
+            let rollbackStore = ModelConnectionsStore(defaults: defaults, writeKey: { rollbackKeys[$0] = $1 },
+                                                      deleteKey: { rollbackKeys.removeValue(forKey: $0) })
+            let beforeRollback = rollbackStore.document
+            var rollbackText = ModelConnectionRecord(adapter: .textAPI)
+            rollbackText.name = "Rollback fixture"; rollbackText.endpoint = "http://127.0.0.1:1234/v1"; rollbackText.model = "fixture-model"
+            rejects("failed activation rolls back newly written credential") {
+                try rollbackStore.save(rollbackText, key: "synthetic-secret", assigningTo: "meetingProcessing", activateText: { _ in
+                    throw CallError("synthetic activation failure")
+                })
+            }
+            check(rollbackKeys.isEmpty && rollbackStore.document == beforeRollback,
+                  "failed activation removes orphan and preserves document")
+            var currentWithExpiry = store.document.connections.first { $0.id == first.id }!
+            currentWithExpiry.lifecycle = lifecycle
+            try store.save(currentWithExpiry)
             let failing = ModelConnectionsStore(defaults: defaults, writeKey: { _, _ in throw CallError("fixture Keychain unavailable") })
             let stable = failing.document
+            let metadataBeforeFailure = stable.connections.first { $0.id == first.id }?.lifecycle
             rejects("Keychain failure prevents save") { try failing.save(first, key: "fixture-new") }
             let durable = try JSONDecoder().decode(ModelConnectionsDocument.self, from: defaults.data(forKey: ModelConnectionsStore.storageKey)!)
             check(failing.document == stable && durable == stable, "Keychain failure preserves durable document")
+            check(failing.document.connections.first { $0.id == first.id }?.lifecycle == metadataBeforeFailure, "failed write preserves prior expiry metadata")
             defaults.set(Data("{broken".utf8), forKey: ModelConnectionsStore.storageKey)
             let corrupt = ModelConnectionsStore(defaults: defaults, writeKey: { _, _ in check(false, "corrupt snapshot cannot write credentials") })
             check(!corrupt.error.isEmpty, "corruption is visible")
@@ -122,6 +156,35 @@ import Foundation
             check(defaults.data(forKey: ModelConnectionsStore.storageKey) == Data("{broken".utf8), "unreadable settings preserved")
             try migration(defaults: defaults, fixture: fixture, check: check)
         } catch { check(false, "unexpected failure: " + error.localizedDescription) }
+    }
+    private static func lifecycleOverrides(check: (Bool, String) -> Void) throws {
+        let suite = "model-lifecycle-overrides-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var keys: [String: String] = [:]
+        let store = ModelConnectionsStore(defaults: defaults, writeKey: { keys[$0] = $1 }, deleteKey: { keys.removeValue(forKey: $0) })
+        var record = ModelConnectionRecord(adapter: .textAPI)
+        record.endpoint = "http://127.0.0.1:1234/v1"; record.model = "fixture"
+        let date = Date(timeIntervalSince1970: 2_000_000_000)
+        let explicit = CredentialLifecycleMetadata(fingerprint: "draft", expiresAt: date, source: .user, checkedAt: Date())
+        try store.save(record, key: "one", lifecycleOverride: explicit)
+        record = store.document.connections.first { $0.id == record.id }!
+        check(record.lifecycle?.expiresAt == date && record.lifecycle?.checkedAt == nil && record.lifecycle?.matches(key: record.keychainReference!, scope: record.endpoint + "/" + record.model) == true, "new connection keeps explicitly entered expiry bound to final credential")
+        try store.save(record, key: "two", lifecycleOverride: explicit)
+        record = store.document.connections.first { $0.id == record.id }!
+        check(record.lifecycle?.expiresAt == date && record.lifecycle?.matches(key: record.keychainReference!, scope: record.endpoint + "/" + record.model) == true, "rotation keeps explicitly entered expiry bound to replacement")
+        record.endpoint = "http://127.0.0.1:4321/v1"
+        try store.save(record, lifecycleOverride: explicit)
+        record = store.document.connections.first { $0.id == record.id }!
+        check(record.lifecycle?.expiresAt == date && record.lifecycle?.matches(key: record.keychainReference!, scope: record.endpoint + "/" + record.model) == true, "endpoint edit keeps explicitly entered expiry bound to new scope")
+        let before = store.document
+        do { try store.save(record, key: "three", lifecycleOverride: explicit, assigningTo: "meetingProcessing", activateText: { _ in throw CallError("fixture failure") }); check(false, "failed activation must throw") } catch { }
+        check(store.document == before && keys.count == 2, "failed activation rolls back new key and retains expiry")
+        let failing = ModelConnectionsStore(defaults: defaults, writeKey: { _, _ in throw CallError("fixture failure") })
+        do { try failing.save(record, key: "three", lifecycleOverride: explicit); check(false, "failed key write must throw") } catch { }
+        check(failing.document == before, "failed key write retains expiry")
+        try store.save(record, key: "four")
+        check(store.document.connections.first { $0.id == record.id }?.lifecycle == nil, "rotation without explicit date clears prior expiry")
     }
     private static func settingsFlow(check: (Bool, String) -> Void) throws {
         let suite = "model-settings-flow-" + UUID().uuidString

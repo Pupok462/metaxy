@@ -281,6 +281,7 @@ struct ModelConnectionsEmptyState: View {
     let done: () -> Void
     var saved: (ModelConnectionRecord) -> Void = { _ in }
     @State private var key = ""
+    @State private var lifecycleEdited = false
     @State private var arguments = ""
     @State private var message = ""
     @State private var models: [MeetingModelOption] = []
@@ -379,10 +380,11 @@ struct ModelConnectionsEmptyState: View {
         }
         .font(SettingsPanelStyle.fieldFont)
         .onAppear { arguments = String(decoding: (try? JSONEncoder().encode(record.arguments)) ?? Data("[]".utf8), as: UTF8.self); processing.cancelAccount(resetStatus: true) }
-        .onChange(of: record.endpoint) { _, _ in cancelCatalog() }
+        .onChange(of: record.endpoint) { _, _ in record.lifecycle = nil; lifecycleEdited = false; cancelCatalog() }
+        .onChange(of: record.model) { _, _ in record.lifecycle = nil; lifecycleEdited = false }
         .onChange(of: record.executable) { _, _ in record.executableTrusted = false; cancelCatalog(); processing.cancelAccount(resetStatus: true) }
         .onChange(of: record.cloudAllowed) { _, _ in if record.adapter.isHTTP || record.adapter.isCommand { cancelCatalog() } }
-        .onChange(of: key) { _, _ in cancelCatalog() }
+        .onChange(of: key) { _, _ in record.lifecycle = nil; lifecycleEdited = false; cancelCatalog() }
         .onDisappear { catalogTask?.cancel(); requestID = UUID(); key = ""; processing.cancelAccount() }
     }
     private var nameField: some View {
@@ -400,6 +402,8 @@ struct ModelConnectionsEmptyState: View {
                         .help(record.keychainReference == nil ? "" : L10n.text("Новый ключ · пусто сохраняет текущий"))
                 }
             }
+            CredentialLifecycleControls(metadata: Binding(get: { record.lifecycle }, set: { record.lifecycle = $0; lifecycleEdited = true }),
+                fingerprint: CredentialLifecycleMetadata.fingerprint(key: record.keychainReference ?? "", scope: record.endpoint + "/" + record.model))
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     fieldLabel("Модель / ID")
@@ -545,7 +549,7 @@ struct ModelConnectionsEmptyState: View {
     private func save() {
         do {
             let next = try candidate()
-            try store.save(next, key: key, assigningTo: assignment, activateText: { try processing.activateModelConnection($0) })
+            try store.save(next, key: key, lifecycleOverride: lifecycleEdited ? record.lifecycle : nil, assigningTo: assignment, activateText: { try processing.activateModelConnection($0) })
             key = ""
             saved(store.document.connections.first { $0.id == next.id } ?? next)
         } catch { message = Wire.redactSecrets(error.localizedDescription) }
@@ -588,6 +592,9 @@ struct ModelConnectionsEmptyState: View {
                 do {
                     let options = try await (draft.route.isCLI ? MeetingModelCatalog.cli(draft: draft) : MeetingModelCatalog.http(draft: draft, key: credential))
                     try Task.checkCancellation(); guard requestID == request else { return }
+                    let fingerprint = CredentialLifecycleMetadata.fingerprint(key: record.keychainReference ?? "", scope: record.endpoint + "/" + record.model)
+                    var lifecycle = record.lifecycle ?? CredentialLifecycleMetadata(fingerprint: fingerprint)
+                    lifecycle.checkedAt = Date(); record.lifecycle = lifecycle
                     models = options
                     catalogVisible = true
                     message = ""

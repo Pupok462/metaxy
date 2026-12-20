@@ -121,6 +121,10 @@ def inventory():
                 reason = 'speech punctuation patterns'
             elif path.name == 'NotebookReview.swift' and value.lstrip().startswith('Ты тренер'):
                 reason = 'review model instructions'
+            elif path.name == 'FileDrop.swift' and value == 'Транскрипт.md':
+                reason = 'stable storage filename'
+            elif path.name == 'TranscriptHQ.swift' and value in {'Материалы/.exports.json', 'Материалы/Разбор переводов.md', 'Разбор переводов.md'}:
+                reason = 'stable storage filename'
             elif path.name == 'MeetingRecordingImport.swift' and value in {'Импорт-', 'Исходник.'}:
                 reason = 'stable storage filename'
             elif path.name in {'Realtime.swift', 'Cascade.swift', 'StreamingProviders.swift'} and len(value) > 500:
