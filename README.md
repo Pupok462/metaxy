@@ -61,7 +61,7 @@ With everyone’s consent, enable recording and post-call processing. Metaxy kee
 
 Reopen saved reviews from recording settings. The built-in review prompt produces a Russian recap. Cloud processing sends the relevant data to your chosen provider.
 
-<p align="center"><img src="docs/assets/metaxy-meetings-en.png" width="430" alt="Meeting language, participant count and optional model-assisted transcript review" /></p>
+<p align="center"><img src="docs/assets/metaxy-meetings-en.png" width="640" alt="Meeting transcription settings: recording language and participant count" /></p>
 
 ### Drop a file, choose the result
 
@@ -73,13 +73,13 @@ Drop audio or video onto Orbiz. The source language is detected automatically, a
 
 Processing uses the providers and optional tools you configure. Automatic language detection needs a compatible recognizer and can be less reliable on very short clips; video conversion requires FFmpeg separately. Results are saved in the recording's output folder.
 
-<p align="center"><img src="docs/assets/metaxy-files-en.png" width="440" alt="Video result selection: labelled transcript, subtitles or multi-voice translation, each opening its own settings page" /></p>
+<p align="center"><img src="docs/assets/metaxy-files-en.png" width="640" alt="Video result selection: labelled transcript, subtitles or multi-voice translation, each opening its own settings page" /></p>
 
 ### Bring your own API
 
 Connect a supported local server or remote service. Set the endpoint and model for each task; keep credentials in macOS Keychain. Provider models are supplied by the user; the small bundled Silero VAD handles only original-audio catch-up. Models are never downloaded in the background.
 
-<p align="center"><img src="docs/assets/metaxy-api-en.png" width="640" alt="Recognition API settings with a synthetic endpoint and model name" /></p>
+<p align="center"><img src="docs/assets/metaxy-api-en.png" width="640" alt="Server connection choices: recognition API, text API and Ollama" /></p>
 
 *Captured from native app views with sample data in a separate process. The GIF is a guided tour: fixture state triggers the existing animations and hints, and a pointer is added in editing. No live calls, private endpoints or keys are shown.*
 
