@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.15.1 (140) — 2026-12-20
+## 0.15.1 (141) — 2026-12-20
+
+- Allow cold interpreter startup in ordinary child-process regression fixtures while retaining the explicit one-second hanging-process timeout.
 
 - Discover user-managed local ASR tools outside the app, preserving Whisper call processing when updating to the compact service-only bundle.
 

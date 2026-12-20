@@ -5,7 +5,7 @@ import Darwin
     static func run() async {
         func check(_ value: Bool, _ message: String) { SelfTests.assert(value, "child supervision: " + message) }
         let python = ProcessInfo.processInfo.environment["METAXY_SELFTEST_PYTHON"] ?? "/usr/bin/python3"
-        func fixture(_ script: String, timeout: Double = 1, cancel: Bool = false) async -> (Int32, Data, TimeInterval, pid_t) {
+        func fixture(_ script: String, timeout: Double = 10, cancel: Bool = false) async -> (Int32, Data, TimeInterval, pid_t) {
             let process = Process(), pipe = Pipe()
             process.executableURL = URL(fileURLWithPath: python)
             process.arguments = ["-c", script]
@@ -18,7 +18,7 @@ import Darwin
             let watchdog = DispatchWorkItem {
                 if process.isRunning && getpgid(parent) == parent { _ = kill(-parent, SIGKILL) }
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: watchdog)
+            DispatchQueue.global().asyncAfter(deadline: .now() + max(5, timeout + 2), execute: watchdog)
             let start = Date()
             var output = Data()
             let task = Task {
@@ -29,8 +29,11 @@ import Darwin
             watchdog.cancel()
             return (status, output, Date().timeIntervalSince(start), parent)
         }
+        // A cold system Python on CI can take longer than the timeout fixture.
+        // Ordinary exits test output/status, while the hanging case below owns
+        // the deliberately short deadline used to exercise timeout cleanup.
         let normal = await fixture("print('synthetic-progress', flush=True)")
-        check(normal.0 == 0 && String(decoding: normal.1, as: UTF8.self).contains("synthetic-progress"), "normal exit preserves progress")
+        check(normal.0 == 0 && String(decoding: normal.1, as: UTF8.self).contains("synthetic-progress"), "normal exit preserves progress (status \(normal.0), elapsed \(normal.2)s, bytes \(normal.1.count))")
         let failed = await fixture("import sys; sys.exit(7)")
         check(failed.0 == 7, "nonzero exit is preserved")
         let large = await fixture("import sys; sys.stdout.write('X' * 100000 + 'END'); sys.stdout.flush()")
@@ -42,7 +45,7 @@ import Darwin
         print(child.pid, flush=True)
         time.sleep(60)
         """
-        let timed = await fixture(hanging)
+        let timed = await fixture(hanging, timeout: 1)
         check(timed.0 == -1 && timed.2 < 5 && kill(timed.3, 0) == -1, "TERM-ignoring parent times out and is reaped")
         let child = Int32(String(decoding: timed.1, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
         check(child != nil, "descendant PID was captured")
