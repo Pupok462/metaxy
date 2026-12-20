@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.15.1 (141) — 2026-12-20
+## 0.15.1 (142) — 2026-12-20
+
+- Keep the synthetic credential-expiry UI panel visible when another app takes focus, and report AX helper failures precisely.
 
 - Allow cold interpreter startup in ordinary child-process regression fixtures while retaining the explicit one-second hanging-process timeout.
 

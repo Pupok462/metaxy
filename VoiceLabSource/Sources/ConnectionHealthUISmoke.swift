@@ -17,6 +17,9 @@ import SwiftUI
         let fixture = Fixture()
         let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 550, height: 180), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // The synthetic panel must stay exported to AX if another app gains
+        // focus while the helper starts. NSPanel otherwise hides on deactivate.
+        window.hidesOnDeactivate = false
         if let form = ProcessInfo.processInfo.environment["METAXY_CONNECTION_SMOKE_FORM"], ["primary", "saved"].contains(form) {
             let suite = "local.metaxy.ui.fixture." + UUID().uuidString
             let defaults = UserDefaults(suiteName: suite)!

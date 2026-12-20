@@ -664,8 +664,18 @@ private actor HQFinalizationGate {
                 let data = output.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
                 let result = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-                return process.terminationStatus == 0 && result?["trusted"] as? Bool == true && result?["pressStatus"] as? Int == 0
-            } catch { return false }
+                let passed = process.terminationStatus == 0 && result?["trusted"] as? Bool == true && result?["pressStatus"] as? Int == 0
+                if !passed {
+                    let trusted = result?["trusted"] as? Bool ?? false
+                    let count = (result?["rows"] as? [Any])?.count ?? 0
+                    let press = (result?["pressStatus"] as? Int).map(String.init) ?? "not attempted"
+                    FileHandle.standardError.write(Data("UI AXPress \(name): helper=\(process.terminationStatus), trusted=\(trusted), elements=\(count), action=\(press)\n".utf8))
+                }
+                return passed
+            } catch {
+                FileHandle.standardError.write(Data("UI AXPress \(name): \(error.localizedDescription)\n".utf8))
+                return false
+            }
         }.value
     }
 
