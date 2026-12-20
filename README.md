@@ -49,7 +49,7 @@ Between calls, use dictation to turn a spoken thought into text on your clipboar
 
 Live captions keep the latest phrases in view, with separate incoming and outgoing speech. Show the original text alongside a translation when available.
 
-<p align="center"><img src="docs/assets/metaxy-captions-en.gif" width="640" alt="Looping scripted conversation: English and Russian captions arrive word by word and previous phrases move up" /></p>
+<p align="center"><img src="docs/assets/metaxy-captions-en.gif" width="640" alt="Looping scripted conversation: English and Russian captions arrive word by word and previous phrases remain visible above" /></p>
 
 *Native macOS interface with a scripted EN/RU conversation; timing is illustrative.*
 

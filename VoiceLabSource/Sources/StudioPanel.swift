@@ -1051,7 +1051,7 @@ struct StudioRemote: View {
                                 .opacity(pose.ink)
                         }
                     }
-                    .animation(reduced ? nil : .easeOut(duration: 0.24), value: entries.map(\.id))
+                    .animation(reduced ? nil : .easeOut(duration: 0.18), value: entries.count)
                 }
                 SourceBornInk(motion:surface.captionMotion,canvas:frame,interactive:surface.captions,
                               content:captionHeader(entries:entries,attachment:attachment ?? .init(depth:0,rect:.zero))

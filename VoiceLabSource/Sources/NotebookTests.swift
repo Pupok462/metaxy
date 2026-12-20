@@ -178,6 +178,19 @@ private final class CoachingResponse: URLProtocol {
                 return height <= ceil(font.ascender - font.descender + font.leading) * 2 + 1
             } }, "captions: long speech chunks fit two lines in both tile sizes at the narrowest orb width")
         }
+        let initialSlots = CaptionStackLayout.slots(Array(pair.prefix(1)))
+        let nextSlots = CaptionStackLayout.slots(pair)
+        check(initialSlots.last?.id == nextSlots.last?.id && nextSlots.last?.phrase.id != initialSlots.last?.phrase.id,
+              "captions: new speech replaces ink in the stable current glass slot")
+        check(nextSlots.first?.depth == 1 && nextSlots.first?.phrase.id == initialSlots.last?.phrase.id,
+              "captions: completed phrase occupies its history slot without resizing the current row")
+        var updatedPair = pair
+        updatedPair[updatedPair.count - 1].text += " реплика"
+        check(CaptionStackLayout.slots(updatedPair).map(\.id) == nextSlots.map(\.id),
+              "captions: word deltas preserve all visible slot identities")
+        check(CaptionStackLayout.slots(Array(pair.suffix(1))).last?.id == initialSlots.last?.id,
+              "captions: expiring history leaves the current glass and ink anchored")
+        check(CaptionStackLayout.slots([]).isEmpty, "captions: empty feed has no stale text slots")
         let captionPanel = CGRect(x: 100, y: 100, width: 380, height: CaptionStackLayout.headerHeight)
         let currentTile = CaptionStackLayout.currentTile(in: captionPanel, history: false, extendsUp: false)
         let historyPanel = captionPanel
