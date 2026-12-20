@@ -51,7 +51,7 @@ Live captions keep the latest phrases in view, with separate incoming and outgoi
 
 <p align="center"><img src="docs/assets/metaxy-captions-en.gif" width="640" alt="Looping scripted conversation: English and Russian captions arrive word by word and previous phrases move up" /></p>
 
-*Scripted EN/RU conversation; timing is illustrative.*
+*Native macOS interface with a scripted EN/RU conversation; timing is illustrative.*
 
 ### Turn a meeting into a transcript and a recap
 

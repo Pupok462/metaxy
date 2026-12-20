@@ -18,7 +18,6 @@ enum StudioGlassPalette {
 struct StudioAmbientBackground: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.voiceLabSnapshotOpaqueMaterial) private var snapshotOpaque
     var body: some View {
         ZStack {
             if scheme == .dark {
@@ -26,7 +25,7 @@ struct StudioAmbientBackground: View {
             } else {
                 LinearGradient(colors: [Color(white:0.91), Color(white:0.96), Color(white:0.89)], startPoint:.topLeading,endPoint:.bottomTrailing)
             }
-            if !reduceTransparency && !snapshotOpaque {
+            if !reduceTransparency {
                 RadialGradient(colors:[Color.white.opacity(scheme == .dark ? 0.065 : 0.21),.clear],center:.topLeading,startRadius:10,endRadius:480)
                 RadialGradient(colors:[Color.black.opacity(scheme == .dark ? 0.095:0.06),.clear],center:.bottomTrailing,startRadius:0,endRadius:460)
             }
@@ -38,12 +37,11 @@ private struct StudioCardModifier: ViewModifier {
     let radius: CGFloat
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.voiceLabSnapshotOpaqueMaterial) private var snapshotOpaque
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius:radius,style:.continuous)
         content
             .background {
-                shape.fill(scheme == .dark ? Color.white.opacity(reduceTransparency || snapshotOpaque ? 0.10 : 0.047) : Color.white.opacity(reduceTransparency || snapshotOpaque ? 0.9 : 0.53))
+                shape.fill(scheme == .dark ? Color.white.opacity(reduceTransparency ? 0.10 : 0.047) : Color.white.opacity(reduceTransparency ? 0.9 : 0.53))
             }
             .overlay {
                 shape.strokeBorder(LinearGradient(colors:[Color.white.opacity(scheme == .dark ? 0.14:0.85),Color.white.opacity(scheme == .dark ? 0.035:0.22)],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:0.75)
@@ -56,11 +54,10 @@ private struct StudioGlassModifier: ViewModifier {
     let tint: Color?
     let interactive: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.voiceLabSnapshotOpaqueMaterial) private var snapshotOpaque
     @Environment(\.colorScheme) private var scheme
     @ViewBuilder func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius:radius,style:.continuous)
-        if reduceTransparency || snapshotOpaque {
+        if reduceTransparency {
             content.background(scheme == .dark ? StudioGlassPalette.ink : Color(nsColor:.windowBackgroundColor),in:shape)
                 .overlay(shape.strokeBorder(.primary.opacity(0.14),lineWidth:1))
         } else if #available(macOS 26.0, *) {

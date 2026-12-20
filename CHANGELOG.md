@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.1 (143) — 2026-12-20
+
+- Remove the forced opaque snapshot material so captures retain the normal glass appearance.
+- Keep detached live-caption rows on the same stable native glass canvas as Orbiz, preserving their contrast outside the animated ink layer.
+- Replace the README captions animation with a live native glass capture of a scripted EN/RU conversation.
+
 ## 0.15.1 (142) — 2026-12-20
 
 - Keep the synthetic credential-expiry UI panel visible when another app takes focus, and report AX helper failures precisely.

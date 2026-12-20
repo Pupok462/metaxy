@@ -172,6 +172,7 @@ struct CaptionGlassTile<Content: View>: View {
     let current: Bool
     var attached = false
     @ViewBuilder let content: () -> Content
+    @Environment(\.sourceBornManagedGlass) private var managedGlass
 
     var body: some View {
         let face = RoundedRectangle(cornerRadius: CaptionStackLayout.cornerRadius)
@@ -180,7 +181,7 @@ struct CaptionGlassTile<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: current ? CaptionStackLayout.currentHeight : CaptionStackLayout.previousHeight)
             .background {
-                if !attached {
+                if !attached && !managedGlass {
                     OrbLens(shape: face)
                 }
             }
