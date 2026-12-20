@@ -1027,9 +1027,37 @@ struct StudioRemote: View {
     @ViewBuilder private func captionLayer(_ placement: OrbPlacement, frame: CGRect,
                                           entries: [CaptionPhrase], attachment: CaptionStackLayout.Attachment?) -> some View {
         if hiddenPresentation == nil {
-            SourceBornInk(motion:surface.captionMotion,canvas:frame,interactive:surface.captions,
-                          content:captionHeader(entries:entries,attachment:attachment ?? .init(depth:0,rect:.zero)),
-                          revision:AnyHashable("\(surface.history)|\(vm.notebookSpeaking)|\(entries)|\(incomingLine)"))
+            let managedGlass = !surface.history && !vm.notebookSpeaking
+            ZStack(alignment: .topLeading) {
+                if managedGlass {
+                    // Native glass needs the same stable canvas as the joined lens.
+                    // Inside the animated ink mask, detached rows lose their material.
+                    let pose = surface.captionMotion.pose
+                    let current = CaptionStackLayout.currentTile(in: pose.content, history: false, extendsUp: false)
+                    let delta = CGPoint(x: pose.viewport.midX - pose.target.midX,
+                                        y: pose.viewport.midY - pose.target.midY)
+                    ForEach(0..<max(1, entries.count), id: \.self) { depth in
+                        if depth != (attachment?.depth ?? 0) {
+                            let tile = depth == 0 ? current : CGRect(x: current.minX,
+                                y: current.maxY + CaptionStackLayout.spacing + CGFloat(depth - 1) *
+                                    (CaptionStackLayout.previousHeight + CaptionStackLayout.spacing),
+                                width: current.width, height: CaptionStackLayout.previousHeight)
+                            let box = CGRect(x: tile.minX + delta.x - frame.minX,
+                                             y: frame.maxY - tile.maxY - delta.y,
+                                             width: tile.width, height: tile.height)
+                            OrbLens(shape: Path(roundedRect: box, cornerRadius: CaptionStackLayout.cornerRadius),
+                                    gradientFrame: box, canvasSize: frame.size)
+                                .frame(width: frame.width, height: frame.height)
+                                .opacity(pose.ink)
+                        }
+                    }
+                    .animation(reduced ? nil : .easeOut(duration: 0.24), value: entries.map(\.id))
+                }
+                SourceBornInk(motion:surface.captionMotion,canvas:frame,interactive:surface.captions,
+                              content:captionHeader(entries:entries,attachment:attachment ?? .init(depth:0,rect:.zero))
+                                .environment(\.sourceBornManagedGlass, managedGlass),
+                              revision:AnyHashable("\(surface.history)|\(vm.notebookSpeaking)|\(entries)|\(incomingLine)"))
+            }
         } else if surface.captions, hiddenPresentation == .captions || !placement.captionDock.isNull {
             let header = hiddenPresentation == .captions
                 ? surface.captionDocking.standaloneHeader(dock: placement.captionDock, in: placement.captionScreen)
@@ -2812,7 +2840,7 @@ final class StudioApplication: NSObject, NSApplicationDelegate, NSWindowDelegate
 
 @MainActor
 enum StudioSnapshots {
-    static let renderMode = "Synthetic neutral backdrop; Reduce Transparency material (layout and controls QA, not live Liquid Glass refraction)."
+    static let renderMode = "Native material on a synthetic neutral backdrop; offscreen layout QA only. Capture live windows for Liquid Glass documentation."
     static func hoverFixture(vm: Interpreter, navigation: StudioInterfaceState,
                              shortcuts: ShortcutConfiguration, surface: OrbSurface) -> some View {
         StudioRemote(vm: vm, navigation: navigation, shortcuts: shortcuts, surface: surface,
@@ -3160,9 +3188,8 @@ enum StudioSnapshots {
 
     // Native hosting captures NSSwitch and the AppKit drag grip. Never display
     // the gallery's dozens of windows or change system appearance settings.
-    // AppKit's offscreen bitmap path cannot reliably composite Liquid Glass;
-    // use the actual Reduce Transparency branch with a fixed neutral backing.
-    // Native window refraction is a separate live-window QA check.
+    // AppKit's offscreen bitmap path is for layout QA only. Keep the native
+    // appearance; documentation captures must use a live composited window.
     private static func render<V: View>(_ view: V, size: NSSize, to url: URL, dark: Bool) throws {
         let bounds = NSRect(origin: .zero, size: size)
         let window = PassivePanel(contentRect: bounds, styleMask: [.borderless, .nonactivatingPanel],
@@ -3171,7 +3198,6 @@ enum StudioSnapshots {
         let content = view.studioMonochrome()
             .background(backing)
             .environment(\.colorScheme, dark ? .dark : .light)
-            .environment(\.voiceLabSnapshotOpaqueMaterial, true)
         let host = FirstClickHost(rootView: content)
         window.isOpaque = true
         window.backgroundColor = NSColor(white: dark ? 0.18 : 0.92, alpha: 1)

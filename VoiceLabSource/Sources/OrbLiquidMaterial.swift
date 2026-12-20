@@ -1,26 +1,12 @@
 import SwiftUI
 
-/// Offscreen QA uses the same opaque accessibility material as the live
-/// interface. Never change the user's accessibility or widget preferences.
-/// Only StudioSnapshots sets this environment flag; normal views default off.
-private struct SnapshotOpaqueMaterialKey: EnvironmentKey {
-    static let defaultValue = false
-}
-extension EnvironmentValues {
-    var voiceLabSnapshotOpaqueMaterial: Bool {
-        get { self[SnapshotOpaqueMaterialKey.self] }
-        set { self[SnapshotOpaqueMaterialKey.self] = newValue }
-    }
-}
-
 /// The existing defaults key preserves the widget appearance chosen in older builds.
 @propertyWrapper
 struct WidgetReduceTransparency: DynamicProperty {
     static let preferenceKey = "studio.widget.followSystemTransparency"
     @Environment(\.accessibilityReduceTransparency) private var systemReduction
-    @Environment(\.voiceLabSnapshotOpaqueMaterial) private var snapshotOpaque
     @AppStorage("studio.widget.followSystemTransparency") private var followsSystem = true
-    var wrappedValue: Bool { snapshotOpaque || (followsSystem && systemReduction) }
+    var wrappedValue: Bool { followsSystem && systemReduction }
 }
 
 
