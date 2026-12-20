@@ -9,7 +9,7 @@ installation on a clean Mac or experimental native-driver acceptance.
 
 ## Consolidated candidate — 2026-12-20
 
-Metaxy 0.15.1 (140) combines immutable call transcripts and optional language
+Metaxy 0.15.1 (141) combines immutable call transcripts and optional language
 practice, compact same-speaker paragraphs, local Silero VAD for delayed original
 audio, the smaller service Python bundle, credential/backend lifecycle fixes,
 held ElevenLabs own-voice completion and the completed file-processing fixes.
