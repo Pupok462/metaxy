@@ -92,7 +92,9 @@ def files(root: Path) -> list[Path]:
     # Export also runs without .git (e.g. from a source archive). Never let a
     # broad source glob promote local experiments into a release sidecar.
     return sorted(path for path in result
-                  if not LOCAL_ONLY_DIRS.intersection(path.relative_to(root).parts[:-1]))
+                  if path.name.casefold() not in {"credentials.json", "local-personalization.json"}
+                  and not path.name.casefold().startswith(".env.")
+                  and not LOCAL_ONLY_DIRS.intersection(path.relative_to(root).parts[:-1]))
 
 
 def check(root: Path) -> list[Path]:

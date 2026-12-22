@@ -287,9 +287,9 @@ struct MeetingRecordingControls: View {
             SettingsRow(title: "Открыть папку записей", icon: "folder") { settings.openFolder() }
             if let job = hq.latest, hq.canProcess(job.id) || hq.canRetry(job.id) || hq.canReprocess(job.id) {
                 HStack {
-                    if hq.canProcess(job.id) { Button(L10n.text("Обработать")) { if !settings.requiresConsent || vm.presentAutomaticCallConsent() { _ = hq.process(job.id) } } }
-                    if hq.canRetry(job.id) { Button(L10n.text("Повторить")) { if !settings.requiresConsent || vm.presentAutomaticCallConsent() { _ = hq.retry(job.id) } } }
-                    if hq.canReprocess(job.id) { Button(L10n.text("Обработать снова")) { if !settings.requiresConsent || vm.presentAutomaticCallConsent() { _ = hq.reprocess(job.id) } } }
+                    if hq.canProcess(job.id) { Button(L10n.text("Обработать")) { if job.isFile || !settings.requiresConsent || vm.presentAutomaticCallConsent() { _ = hq.process(job.id) } } }
+                    if hq.canRetry(job.id) { Button(L10n.text("Повторить")) { if job.isFile || !settings.requiresConsent || vm.presentAutomaticCallConsent() { _ = hq.retry(job.id) } } }
+                    if hq.canReprocess(job.id) { Button(L10n.text("Обработать снова")) { if job.isFile || !settings.requiresConsent || vm.presentAutomaticCallConsent() { _ = hq.reprocess(job.id) } } }
                 }.buttonStyle(SettingsGlassAction()).padding(6)
             }
             if !settings.message.isEmpty { Text(L10n.text(settings.message)).modifier(VoiceSettingNote()).textSelection(.enabled) }
@@ -472,14 +472,23 @@ struct MeetingTranscriptionControls: View {
     @ObservedObject var settings: MeetingProcessingController
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Picker(L10n.text("Язык записи"), selection: $settings.language) {
-                Text(L10n.text("Автоматически")).tag("auto")
-                Text(L10n.languageName("ru", russian: "Русский")).tag("ru"); Text(L10n.languageName("en", russian: "Английский")).tag("en")
-            }.font(SettingsPanelStyle.bodyFont)
-            Picker(L10n.text("Участников"), selection: $settings.speakers) {
-                Text(L10n.text("Автоматически")).tag(0)
-                ForEach(1...8, id: \.self) { Text(String($0)).tag($0) }
-            }.font(SettingsPanelStyle.bodyFont)
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+                GridRow {
+                    Text(L10n.text("Язык записи")).accessibilityHidden(true)
+                    Picker(L10n.text("Язык записи"), selection: $settings.language) {
+                        Text(L10n.text("Автоматически")).tag("auto")
+                        Text(L10n.languageName("ru", russian: "Русский")).tag("ru")
+                        Text(L10n.languageName("en", russian: "Английский")).tag("en")
+                    }.labelsHidden().frame(maxWidth: .infinity)
+                }
+                GridRow {
+                    Text(L10n.text("Участников")).accessibilityHidden(true)
+                    Picker(L10n.text("Участников"), selection: $settings.speakers) {
+                        Text(L10n.text("Автоматически")).tag(0)
+                        ForEach(1...8, id: \.self) { Text(String($0)).tag($0) }
+                    }.labelsHidden().frame(maxWidth: .infinity)
+                }
+            }.font(SettingsPanelStyle.bodyFont).padding(.horizontal, 8)
             if !settings.message.isEmpty { Text(L10n.text(settings.message)).modifier(VoiceSettingNote()).textSelection(.enabled) }
             Text(L10n.text("Звонки распознаёт Whisper. Разделение голосов выбирается в «Записи встреч». Модель обработки текста делает только учебный разбор сохранённых переводов. Исходная запись и транскрипт сохраняются без изменений.")).modifier(VoiceSettingNote())
         }.padding(8)

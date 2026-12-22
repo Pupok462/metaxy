@@ -2,11 +2,15 @@
 set -euo pipefail
 cd "${0:A:h}"
 export LC_ALL=C
-version=0.15.1
-build_number=145
+version=0.15.2
+build_number=147
 resources=(Resources/drop-on.wav Resources/drop-off.wav Resources/Monologue-ru.pcm Resources/Metaxy.icns Resources/Metaxy-Black.icns Resources/Orbit.svg Resources/Orbit-Blue.svg Resources/SwitchSmoke.wav Resources/ProviderSmoke-ru.pcm Resources/ProviderSmoke-en.pcm Resources/Localizations.json Resources/TestAudioProvenance.json Resources/SileroVAD.json Resources/SileroVAD-LICENSE.txt)
 localized_resources=(Resources/*.lproj/InfoPlist.strings)
-transcriber=(Transcriber/*.py Transcriber/processors/*/*.json Transcriber/processors/*/*.txt)
+transcriber=(Transcriber/*.py)
+# Keep ignored local credentials and experimental processors out of the signed app.
+for processor in clean learning reconcile review; do
+  transcriber+=("Transcriber/processors/$processor/processor.json" "Transcriber/processors/$processor/$processor-v1.txt")
+done
 inputs=(Resources/SileroVAD.mlmodel build.sh package-release.sh prepare-ui-qa.sh ../LICENSE ../THIRD_PARTY_NOTICES.md ../scripts/prepare_transcriber_runtime.py ../scripts/assemble_runtime.py ../scripts/runtime_validation.py ../scripts/runtime-lock.json Tools/generate-orbit-icon.sh Tools/GenerateOrbitIcon.swift Sources/*.swift "${resources[@]}" "${localized_resources[@]}" "${transcriber[@]}")
 case "${1:-}" in
   --version) print -r -- "$version"; exit 0 ;;

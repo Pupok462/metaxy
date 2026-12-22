@@ -12,6 +12,54 @@
     "ko"
   ],
   "entries": {
+    "Обработка файла отменена": [
+      "Обработка файла отменена",
+      "File processing canceled",
+      "Procesamiento de archivo cancelado",
+      "Traitement du fichier annulé",
+      "Dateiverarbeitung abgebrochen",
+      "Processamento do arquivo cancelado",
+      "Elaborazione del file annullata",
+      "已取消文件处理",
+      "ファイル処理をキャンセルしました",
+      "파일 처리가 취소되었습니다"
+    ],
+    "Выбранные сервисы могут получить аудио или текст этого файла. Настройки записи звонков не изменятся.": [
+      "Выбранные сервисы могут получить аудио или текст этого файла. Настройки записи звонков не изменятся.",
+      "Selected services may receive audio or text from this file. Call recording settings will stay unchanged.",
+      "Los servicios seleccionados pueden recibir audio o texto de este archivo. Los ajustes de grabación de llamadas no cambiarán.",
+      "Les services choisis peuvent recevoir l’audio ou le texte de ce fichier. Les réglages d’enregistrement des appels resteront inchangés.",
+      "Ausgewählte Dienste können Audio oder Text aus dieser Datei erhalten. Die Einstellungen für Anrufaufnahmen bleiben unverändert.",
+      "Os serviços selecionados podem receber áudio ou texto deste arquivo. Os ajustes de gravação de chamadas não mudarão.",
+      "I servizi selezionati possono ricevere audio o testo da questo file. Le impostazioni di registrazione delle chiamate resteranno invariate.",
+      "所选服务可能会收到该文件的音频或文本。通话录音设置不会更改。",
+      "選択したサービスにこのファイルの音声やテキストが送信される場合があります。通話録音の設定は変わりません。",
+      "선택한 서비스로 이 파일의 오디오나 텍스트가 전송될 수 있습니다. 통화 녹음 설정은 변경되지 않습니다."
+    ],
+    "Разрешить внешнюю обработку файла «{0}»?": [
+      "Разрешить внешнюю обработку файла «{0}»?",
+      "Allow external processing of “{0}”?",
+      "¿Permitir el procesamiento externo de «{0}»?",
+      "Autoriser le traitement externe de « {0} » ?",
+      "Externe Verarbeitung von „{0}“ erlauben?",
+      "Permitir o processamento externo de “{0}”?",
+      "Consentire l’elaborazione esterna di «{0}»?",
+      "允许外部服务处理“{0}”吗？",
+      "「{0}」の外部処理を許可しますか？",
+      "‘{0}’ 파일의 외부 처리를 허용할까요?"
+    ],
+    "Разблокировать ключ": [
+      "Разблокировать ключ",
+      "Unlock key",
+      "Desbloquear clave",
+      "Déverrouiller la clé",
+      "Schlüssel entsperren",
+      "Desbloquear chave",
+      "Sblocca chiave",
+      "解锁密钥",
+      "キーのロックを解除",
+      "키 잠금 해제"
+    ],
     "В очереди": [
       "В очереди",
       "Queued",

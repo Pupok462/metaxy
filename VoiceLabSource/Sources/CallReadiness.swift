@@ -104,6 +104,16 @@ enum CallReadiness {
 
     var firstStartBlocker: CallReadiness.Check? { callReadiness.first { $0.blocksStart } }
 
+    // An explicit start may request microphone access. Background meeting
+    // detection must leave that decision to the user in setup.
+    var automaticCallBlocker: CallReadiness.Check? {
+        callReadiness.first { $0.required && !$0.ready && $0.id != .consent }
+    }
+
+    var readyForAutomaticCall: Bool {
+        !active && openingSource == nil && !diagnosticActivityInProgress && automaticCallBlocker == nil
+    }
+
     func reportStartIssue(_ target: CallReadiness.ID, message: String? = nil) {
         let detail = message ?? callReadiness.first { $0.id == target }?.detail ?? "Проверь готовность к звонку"
         notice = detail

@@ -70,6 +70,11 @@ make status
 make test
 ```
 
+For environments where listening on 127.0.0.1 is prohibited, use
+`METAXY_TEST_HTTP=socketpair make test`. This runs the same Python test
+cases and HTTP handlers over Unix socket pairs. It does not exercise TCP
+connection setup. Keep the regular loopback run in CI and for release testing.
+
 Source builds include the small, pinned Silero VAD model for original-audio
 catch-up; see [the audio architecture](original-audio-vad.md). ASR models remain
 excluded unless an ASR runtime is explicitly supplied. For the standard app and

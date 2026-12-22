@@ -224,16 +224,24 @@ enum KeyStore {
         // A denied or failed read is terminal: never fall through to an older,
         // different credential after the user refused Keychain access.
         if case .available(let key) = resolveSmokeKey(migrationBlocked: UserDefaults.standard.bool(forKey: "studioKeyMigrationBlocked"),
-                                                      lookup: access(service:)) { return key }
+                                                      lookup: { access(service: $0) }) { return key }
         return ""
     }
     private static var legacyServices: [String] {
         [previousStudio, simpleService, cascadeService, qualityService, voiceLabService, stableService]
     }
-    private static func access(service: String) -> SmokeKeyAccess {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+    private static func access(service: String, context: LAContext? = nil) -> SmokeKeyAccess {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service, kSecAttrAccount as String: account,
             kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        if let context {
+            if context.interactionNotAllowed {
+                query[kSecUseAuthenticationContext as String] = context
+            } else {
+                // A disconnected authentication service can ignore the setter.
+                query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+            }
+        }
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return .missing }
@@ -288,16 +296,70 @@ enum KeyStore {
         }
     }
 
-    static func loadProvider(_ name:String)->String{
-        switch access(service:service+"."+name) {
-        case .available(let key): return key
-        case .unavailable: return "" // Denied: do not fall back to an older slot.
-        case .missing:
-            if UserDefaults.standard.bool(forKey:"studioProviderMigrationBlocked."+name){return ""}
-            if case .available(let key) = access(service:previousStudio+"."+name) { return key }
-            return ""
+    static func readCredential(_ name: String?, context: LAContext? = nil) -> SmokeKeyAccess {
+        let defaults = UserDefaults.standard
+        guard let name else {
+            return resolveSmokeKey(migrationBlocked: defaults.bool(forKey: "studioKeyMigrationBlocked")) {
+                access(service: $0, context: context)
+            }
         }
+        let current = access(service: service + "." + name, context: context)
+        guard case .missing = current,
+              !defaults.bool(forKey: "studioProviderMigrationBlocked." + name) else { return current }
+        return access(service: previousStudio + "." + name, context: context)
     }
+
+    static func loadProvider(_ name: String) -> String {
+        if case .available(let key) = readCredential(name) { return key }
+        return ""
+    }
+
+    static func startupCredentials(
+        read: (String?, LAContext) -> SmokeKeyAccess = { readCredential($0, context: $1) }
+    ) -> [StudioCredential: SmokeKeyAccess] {
+        withoutKeychainPrompts { context in
+            Dictionary(uniqueKeysWithValues: StudioCredential.allCases.map { ($0, read($0.service, context)) })
+        } ?? Dictionary(uniqueKeysWithValues: StudioCredential.allCases.map { ($0, .unavailable(errSecInteractionNotAllowed)) })
+    }
+
+    private static let silentReadLock = NSLock()
+
+    private static func withoutKeychainPrompts<T>(_ body: (LAContext) -> T) -> T? {
+        silentReadLock.lock()
+        defer { silentReadLock.unlock() }
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        // Older file-based login keychains also need the legacy UI switch.
+        // Keep this synchronous and restore the caller's setting on every exit.
+        var previous = DarwinBoolean(false)
+        guard SecKeychainGetUserInteractionAllowed(&previous) == errSecSuccess,
+              SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else {
+            return nil
+        }
+        defer { SecKeychainSetUserInteractionAllowed(previous.boolValue) }
+        return body(context)
+    }
+
+    static func savedCredential(_ provider: String,
+                                read: (String?) -> KeyStore.SmokeKeyAccess = { KeyStore.readCredential($0) }) -> String? {
+        let names: [String?] = provider.lowercased() == "openai" ? ["openai", "responses", nil] : [provider]
+        for name in names {
+            switch read(name) {
+            case .available(let key): return key
+            case .unavailable: return nil
+            case .missing: continue
+            }
+        }
+        return nil
+    }
+
+    static func callCredential(_ provider: String,
+                               read: (String?, LAContext) -> SmokeKeyAccess = { readCredential($0, context: $1) }) -> String? {
+        return withoutKeychainPrompts { context -> String? in
+            savedCredential(provider) { read($0, context) }
+        } ?? nil
+    }
+
     static func saveProvider(_ key:String,name:String)throws{try save(key,service:service+"."+name);UserDefaults.standard.removeObject(forKey:"studioProviderMigrationBlocked."+name)}
     static func forgetProvider(_ name:String){forget(service:service+"."+name);UserDefaults.standard.set(true,forKey:"studioProviderMigrationBlocked."+name)}
     static func save(_ key: String) throws {try save(key,service:service);UserDefaults.standard.removeObject(forKey:"studioKeyMigrationBlocked")}
@@ -333,7 +395,7 @@ enum KeyStore {
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw CallError("Связка ключей вернула ошибку " + String(status))
         }
-        for slot in revokedCopies(of: revoked, in: legacy, lookup: access(service:)) { forget(service: slot) }
+        for slot in revokedCopies(of: revoked, in: legacy, lookup: { access(service: $0) }) { forget(service: slot) }
         let flag = provider.map { "studioProviderMigrationBlocked." + $0 } ?? "studioKeyMigrationBlocked"
         UserDefaults.standard.set(true, forKey: flag)
     }

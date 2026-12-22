@@ -5,6 +5,18 @@ import CoreAudio
 @MainActor enum CallReadinessTests {
     static func run() async {
         func check(_ value: Bool, _ label: String) { SelfTests.assert(value, "call setup: " + label) }
+        check((try? CallScreenAccess.requireExistingGrant { false }) == nil, "no automatic screen request without prior grant")
+        check((try? CallScreenAccess.requireExistingGrant { true }) != nil, "previously approved screen fallback remains available")
+        var probes = 0
+        let blocked = KeyStore.callCredential("openai") { _, _ in
+            probes += 1
+            return .unavailable(-25308)
+        }
+        check(blocked == nil && probes == 1, "locked call key never cascades to other accounts")
+        let available = KeyStore.callCredential("openai") { name, _ in
+            name == "responses" ? .available("fixture") : .missing
+        }
+        check(available == "fixture", "call analysis can use a silently available key")
         let suite = "VoiceLab.ReadinessTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -17,6 +29,7 @@ import CoreAudio
         vm.devices = [mic, speaker, virtual]; vm.micUID = mic.uid; vm.speakerUID = speaker.uid; vm.virtualUID = virtual.uid
         vm.key = "synthetic-test-only"; vm.microphoneAuthorization = { .authorized }
         vm.consent = true
+        check(vm.readyForAutomaticCall, "authorized devices allow automatic startup")
         check(vm.canStart, "complete configuration uses the shared checklist")
         vm.active = true; vm.outPhase = .failed; vm.outStatus = "Synthetic protected stop"
         let failedTransmission = vm.callReadiness.first { $0.id == .virtualMicrophone }
@@ -58,6 +71,7 @@ import CoreAudio
         check(vm.startIssue == nil, "changing to a mode that does not need the failed route clears the issue")
         vm.duplex = true
         vm.microphoneAuthorization = { .notDetermined }
+        check(!vm.readyForAutomaticCall && vm.automaticCallBlocker?.id == .microphone, "automatic meeting waits for microphone setup")
         check(vm.readyBeforeConsent && vm.callReadiness.first { $0.id == .microphone }?.ready == false,
               "first permission request is allowed during launch without claiming readiness")
         vm.duplex = false; vm.setRecordingEnabled(false); vm.microphoneAuthorization = { .denied }; vm.devices = [speaker]

@@ -202,14 +202,21 @@ struct TranscriptHQConfiguration: Sendable {
         }
         return environment
     }
-    static func savedCredential(_ provider: String) -> String? {
-        if provider.lowercased() == "openai" {
-            let saved = KeyStore.loadProvider("openai")
-            if !saved.isEmpty { return saved }
-            let responses = KeyStore.loadProvider("responses")
-            return responses.isEmpty ? KeyStore.load() : responses
+    /// Resolve once the job reaches the front of the queue, against the frozen
+    /// settings. Probe with no secrets to keep local jobs free of prompts.
+    func fileEnvironment(folder: URL, credential: (String) -> String?, confirm: () -> Bool) throws -> [String: String] {
+        func prepare(_ external: Bool, _ read: (String) -> String?) throws -> [String: String] {
+            var values = try FileJob.environment(folder: folder, allowsCloud: external, credential: read)
+            values.merge(try childEnvironment(allowsCloud: external, credential: read)) { _, new in new }
+            return values
         }
-        return KeyStore.loadProvider(provider)
+        let external = (try? prepare(false, { _ in nil })) == nil
+        if external {
+            // Validate before asking, so a malformed configuration never looks like a consent failure.
+            _ = try prepare(true, { _ in "preflight" })
+            guard confirm() else { throw CancellationError() }
+        }
+        return try prepare(external, credential)
     }
 }
 
@@ -552,17 +559,20 @@ final class TranscriptHQ: ObservableObject {
     private let openDirectory: (URL) -> Bool
     private let syntheticFixture: URL?
     private let configuration: () throws -> TranscriptHQConfiguration
-    private let credential: (String) -> String?
+    private let credentialOverride: ((String) -> String?)?
     private let currentConsent: () -> Bool
+    private let fileConsent: @MainActor (String) -> Bool
     private let automaticProcessing: () -> Bool
     init(configuration: @escaping () throws -> TranscriptHQConfiguration = { try .configured() },
-         credential: @escaping (String) -> String? = TranscriptHQConfiguration.savedCredential, syntheticFixture: URL? = nil,
+         credential: ((String) -> String?)? = nil, syntheticFixture: URL? = nil,
          currentConsent: (() -> Bool)? = nil,
+         fileConsent: @escaping @MainActor (String) -> Bool = { _ in false },
          automaticProcessing: @escaping () -> Bool = { MeetingProcessingSettings.automatic() },
          openDirectory: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
-        self.configuration = configuration; self.credential = credential; self.syntheticFixture = syntheticFixture
+        self.configuration = configuration; self.credentialOverride = credential; self.syntheticFixture = syntheticFixture
         self.currentConsent = currentConsent ?? { UserDefaults.standard.bool(forKey: Interpreter.automaticConsentKey) }
-        self.automaticProcessing = automaticProcessing; self.openDirectory = openDirectory
+        self.automaticProcessing = automaticProcessing
+        self.fileConsent = fileConsent; self.openDirectory = openDirectory
     }
     func submit(_ recording: ClosedCallRecording, allowsCloud: Bool = false, permitsExternalProcessing: Bool = true, testFixture: URL? = nil) {
         guard jobs[recording.sessionID] == nil else { return }
@@ -641,8 +651,18 @@ final class TranscriptHQ: ObservableObject {
         do {
             let configured = try configuration().forFile(in: recording.directory); try configured.validate()
             let (config, file) = try configured.frozen(); snapshot = file
-            var environment = try config.childEnvironment(allowsCloud: allowsCloud && request.permitsExternalProcessing && currentConsent(), credential: credential)
-            environment.merge(try FileJob.environment(folder: recording.directory, credential: credential)) { _, new in new }
+            let permitted = allowsCloud && request.permitsExternalProcessing
+            let credential: (String) -> String? = credentialOverride ?? { provider in
+                config.callProcessing ? KeyStore.callCredential(provider) : KeyStore.savedCredential(provider)
+            }
+            var environment: [String: String]
+            if initial.isFile {
+                environment = try config.fileEnvironment(folder: recording.directory, credential: credential) {
+                    permitted && self.fileConsent(initial.fileName)
+                }
+            } else {
+                environment = try config.childEnvironment(allowsCloud: permitted && currentConsent(), credential: credential)
+            }
             var arguments = config.arguments(session: recording.directory)
             // This entry is used only by the isolated synthetic fixture. Production
             // submission never supplies a fixture, and cannot set a skip flag.
@@ -691,7 +711,14 @@ final class TranscriptHQ: ObservableObject {
             }
         } catch {
             if let snapshot { try? FileManager.default.removeItem(at: snapshot) }
-            fail(id, attemptID: attemptID, error.localizedDescription)
+            if initial.isFile && error is CancellationError {
+                initial.waitingForManual = true
+                initial.message = "Обработка файла отменена"
+                jobs[id] = initial
+                advanceFile(id)
+            } else {
+                fail(id, attemptID: attemptID, error.localizedDescription)
+            }
         }
     }
     private func fail(_ id: UUID, attemptID: UUID, _ message: String) {
@@ -706,10 +733,17 @@ final class TranscriptHQ: ObservableObject {
         job.rawAvailable = document.error.isEmpty
         if !job.isFile && exitCode == 0 && terminalComplete && job.rawAvailable {
             job.fraction = 1; job.complete = true; job.message = document.warning.isEmpty ? "Транскрипт готов" : "Транскрипт готов · есть замечания"; job.warning = document.warning
-        } else if job.fileDone, [0, 2].contains(exitCode), job.rawAvailable, job.fileError.isEmpty {
-            // A dropped file asked for its own outputs, not for the LLM review.
-            job.fraction = 1; job.complete = true
-            job.warning = document.warning
+        } else if job.isFile, job.fileDone, [0, 2].contains(exitCode), job.rawAvailable, job.fileError.isEmpty {
+            // The final event can precede process exit. Apply the same checks as at next launch.
+            job.fileDone = FileJob.hasResult(in: job.directory, id: id, clean: document.cleanAvailable)
+            if job.fileDone {
+                job.fraction = 1; job.complete = true
+                job.warning = document.warning
+            } else {
+                job.failed = true
+                job.fileError = "Проверка результата не пройдена."
+                job.message = job.fileError
+            }
         } else {
             job.failed = true; job.fraction = min(job.fraction, 0.99)
             job.message = exitCode == 3 ? "Эта запись уже обрабатывается" : job.rawAvailable
@@ -717,9 +751,11 @@ final class TranscriptHQ: ObservableObject {
                 : "Распознавание не завершено · WAV сохранены"
             if !job.fileError.isEmpty { job.message = job.fileError }
         }
-        if job.complete, FileManager.default.fileExists(atPath: job.directory.appendingPathComponent(FileJob.fileName).path) {
+        job.estimate = ""
+        if job.failed { job.fileDone = false }
+        if job.complete && job.isFile {
             job.message = "Готово · результат в папке «Материалы»"
-            NSWorkspace.shared.open(job.directory.appendingPathComponent("Материалы", isDirectory: true))
+            _ = openDirectory(job.directory.appendingPathComponent("Материалы", isDirectory: true))
         }
         // Retire this attempt before publishing its terminal, retryable state.
         tasks.removeValue(forKey: id); jobs[id] = job
@@ -734,7 +770,7 @@ final class TranscriptHQ: ObservableObject {
             job.rawAvailable = TranscriptHQDocument.read(session: job.directory, sessionID: id).error.isEmpty
         }
         if progress.stage == "file-failed" { job.fileError = progress.message }
-        if progress.stage == "file-complete" { job.fileDone = true }
+        if job.isFile && progress.stage == "file-complete" && progress.status == "running" { job.fileDone = true }
         jobs[id] = job
     }
     /// Notification actions reveal the exact recording folder, without a second app interface.

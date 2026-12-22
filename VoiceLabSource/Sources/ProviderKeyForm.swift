@@ -129,6 +129,7 @@ struct CredentialMutationStorage {
     }
 
     func capabilityStatus(_ slot: StudioCredential) -> String {
+        if lockedCredentials.contains(slot) { return "Доступ не подтверждён" }
         guard !self[keyPath: slot.field].isEmpty else { return "Не подключён" }
         if let state = capabilityState(slot) {
             if state.passed.isEmpty { return state.failed.isEmpty ? "Доступ не подтверждён" : "Проверка не пройдена" }
@@ -200,6 +201,7 @@ struct CredentialMutationStorage {
             storage.clearEvidence(slot)
             credentialCapabilities.removeValue(forKey: slot)
         }
+        lockedCredentials.remove(slot)
         self[keyPath: slot.field] = new
         if slot == .qwen {
             qwenWorkspace = value == nil ? "" : scope
