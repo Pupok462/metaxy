@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 @MainActor enum ProviderManagementTests {
     static func run() async {
@@ -32,6 +33,24 @@ import Foundation
         }
         if case .unavailable = legacyDenied { check(lookups == 2, "CLI stops at legacy permission denial") }
         else { check(false, "CLI preserves legacy access denial") }
+
+        let boot = Interpreter()
+        var initial = DarwinBoolean(false)
+        check(SecKeychainGetUserInteractionAllowed(&initial) == errSecSuccess, "read initial Keychain policy")
+        let snapshot = KeyStore.startupCredentials { name, _ in
+            var enabled = DarwinBoolean(true)
+            check(SecKeychainGetUserInteractionAllowed(&enabled) == errSecSuccess && !enabled.boolValue, "no startup authentication UI")
+            return name == "eleven" ? .unavailable(-25308) : .missing
+        }
+        var restored = DarwinBoolean(!initial.boolValue)
+        check(SecKeychainGetUserInteractionAllowed(&restored) == errSecSuccess && restored.boolValue == initial.boolValue,
+              "restore interaction after startup")
+        for (slot, result) in snapshot { boot.restoreCredential(slot, result: result) }
+        check(boot.lockedCredentials == [.eleven], "locked and absent credentials remain distinct")
+        await boot.unlockCredential(.eleven) { _ in .unavailable(-25308) }
+        check(boot.elevenKey.isEmpty && boot.lockedCredentials == [.eleven], "denial stays retryable")
+        await boot.unlockCredential(.eleven) { name in name == "eleven" ? .available("fixture") : .missing }
+        check(boot.elevenKey == "fixture" && boot.key.isEmpty && boot.lockedCredentials.isEmpty, "unlock only selected provider")
 
         let vm = Interpreter()
         vm.key = "local-test-key"

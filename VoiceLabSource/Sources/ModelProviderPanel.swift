@@ -195,6 +195,14 @@ struct ModelProviderPanel: View {
         }.font(.system(size: 13)).padding(.horizontal, 5).padding(.bottom, 5)
     }
 
+    @ViewBuilder private func unlockButton(_ slot: StudioCredential) -> some View {
+        if vm.lockedCredentials.contains(slot) {
+            Button(L10n.text("Разблокировать ключ")) {
+                Task { await vm.unlockCredential(slot) }
+            }.disabled(busy)
+        }
+    }
+
     private func keyForm(_ slot: StudioCredential, target: VoiceEngine?) -> some View {
         let installed = !vm[keyPath: slot.field].isEmpty
         let action = !draft.message.isEmpty ? "Повторить" : installed ? "Заменить" : "Подключить"
@@ -251,6 +259,7 @@ struct ModelProviderPanel: View {
                     .textFieldStyle(.roundedBorder).onSubmit { submit() }.disabled(draft.verifying)
             }
             HStack(alignment: .center, spacing: 8) {
+                if draft.key.isEmpty { unlockButton(slot) }
                 if draft.verifying {
                     ProgressView().controlSize(.small)
                     Text(L10n.text("Проверяем…")).font(.caption)
@@ -311,6 +320,7 @@ struct ModelProviderPanel: View {
                     Text(L10n.text(slot.title)).font(.system(size: 12, weight: .medium)).lineLimit(1)
                     Text(L10n.text(vm.capabilityStatus(slot))).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     HStack(spacing: 5) {
+                        unlockButton(slot)
                         Button(L10n.text(installed ? "Заменить" : "Добавить")) { navigate(.key(slot)) }
                         if installed {
                             Button(L10n.text("Проверить")) { navigate(.revalidate(slot)) }

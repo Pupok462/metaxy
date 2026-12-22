@@ -40,6 +40,46 @@ import Foundation
             let automaticSTT = try JSONDecoder().decode(STTConfiguration.self, from: Data(automaticEnvironment["METAXY_STT_CONFIG"]!.utf8))
             check(automaticSTT.model == "auto" && automaticSTT.incomingLocale == "auto", "automatic file recognition passes launch validation and reaches the child process")
             check(callConfig.stt?.adapter == .appleSpeech && callConfig.stt?.incomingLocale == "en-US", "automatic file recognition leaves the call connection unchanged")
+            var keyProbes = 0
+            let deniedKey = KeyStore.savedCredential("openai") { _ in
+                keyProbes += 1
+                return keyProbes == 1 ? .unavailable(-25308) : .available("old")
+            }
+            check(deniedKey == nil && keyProbes == 1, "denied file credential must never fall back to another account")
+            var prompts = 0, reads: [String] = []
+            let read: (String) -> String? = { reads.append($0); return "synthetic" }
+            _ = try automatic.fileEnvironment(folder: imported.directory, credential: read) { prompts += 1; return false }
+            check(prompts == 0 && reads.isEmpty, "local files do not request call consent or read secrets")
+            for provider in [FileVoiceProvider.openai, .elevenlabs] {
+                try FileJob(preset: .multivoice, target: "en", voice: provider).write(to: imported.directory, defaults: defaults)
+                prompts = 0; reads = []
+                let denied = try? automatic.fileEnvironment(folder: imported.directory, credential: read) { prompts += 1; return false }
+                check(denied == nil && prompts == 1 && reads.isEmpty, "cloud dubbing is gated before Keychain lookup")
+                var remote = automatic
+                remote.stt = STTConfiguration(connectionID: UUID(), adapter: .openAITranscription, endpoint: "https://example.test/v1",
+                    model: "fixture", keychainReference: "connection_fixture", cloudAllowed: true)
+                prompts = 0
+                let allowed = try remote.fileEnvironment(folder: imported.directory, credential: read) { prompts += 1; return true }
+                check(prompts == 1 && allowed[provider.environment!] == "synthetic" && allowed["METAXY_STT_KEY"] == "synthetic",
+                      "external STT and voice share one file-only confirmation")
+                reads = []
+                let retry = try? remote.fileEnvironment(folder: imported.directory, credential: read) { false }
+                check(retry == nil && reads.isEmpty, "retry cannot reuse a previous file grant")
+            }
+            let declined = TranscriptHQ(configuration: {
+                TranscriptHQConfiguration(python: URL(fileURLWithPath: "/usr/bin/python3"),
+                    script: Bundle.main.resourceURL!.appendingPathComponent("Transcriber/transcribe.py"))
+            }, credential: read, currentConsent: { true }, fileConsent: { _ in false })
+            _ = declined.processManually(imported)
+            check(declined.canProcess(imported.sessionID) && !declined.isProcessing(imported.sessionID)
+                && declined.latest?.failed == false && reads.isEmpty,
+                "declined import remains available without using automatic call permission")
+            try FileJob(preset: .subtitles, target: "en", subtitleLanguage: "source", voice: .openai).write(to: imported.directory, defaults: defaults)
+            var captions = callConfig
+            captions.processors = root.appendingPathComponent("unused-cloud-config.json")
+            prompts = 0
+            _ = try captions.forFile(in: imported.directory).fileEnvironment(folder: imported.directory, credential: read) { prompts += 1; return false }
+            check(prompts == 0 && reads.isEmpty, "original subtitles ignore unused cloud voice and text settings")
             try FileManager.default.removeItem(at: imported.directory.appendingPathComponent(FileJob.fileName))
             if let ffmpeg = Bundle.main.resourceURL?.appendingPathComponent("TranscriberRuntime/ffmpeg"), FileManager.default.isExecutableFile(atPath: ffmpeg.path) {
                 for format in ["m4a", "mp3", "aiff", "caf", "mp4", "aac", "flac", "ogg", "opus", "webm", "mov", "mkv", "wma", "m4b", "3gp", "mpeg", "mpg", "avi", "m4v", "wave", "aif"] {

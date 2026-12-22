@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.2 (147) — local candidate, 2026-12-22
+
+- Keep startup and background meeting detection quiet. Offer explicit Keychain unlock and stop credential fallback after denied access.
+- Separate permission to process an imported file from call recording. Check cloud recognition, text and voice before reading keys when a job starts.
+- Align meeting controls and show progress and a stage estimate on file pages. Verify output files before reporting success.
+- Recover from corrupt translation caches, reject stale input revisions and avoid probing video for text-only translation.
+- Restrict bundled processors to reviewed resources. Exclude local credentials and personalization from source archives and exercise FFmpeg exports in CI.
+
 ## 0.15.1 (145) — 2026-12-20
 
 - Keep live-caption text in stable glass slots when new phrases arrive; remove overlapping speaker labels, font resizing and text flying between cards.

@@ -101,8 +101,24 @@ struct FileJob: Equatable {
         guard let (job, data) = try? TranscriptHQDocument.json(folder.appendingPathComponent(fileName)),
               let modes = job["modes"] as? [String] else { return false }
         let materials = folder.appendingPathComponent("Материалы")
+        guard (try? materials.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else { return false }
+        func validFile(_ name: String) -> Bool {
+            guard !name.isEmpty, (name as NSString).lastPathComponent == name,
+                  let info = try? materials.appendingPathComponent(name).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            else { return false }
+            return info.isRegularFile == true && info.isSymbolicLink != true && (info.fileSize ?? 0) > 0
+        }
         if modes.isEmpty {
-            return clean && FileManager.default.fileExists(atPath: materials.appendingPathComponent("Транскрипт.md").path)
+            guard clean, validFile("Транскрипт.md"),
+                  let index = try? TranscriptHQDocument.json(materials.appendingPathComponent(".exports.json")).0,
+                  (index["session_id"] as? String).flatMap(UUID.init(uuidString:)) == id,
+                  index["clean"] as? Bool == true,
+                  let raw = try? Data(contentsOf: folder.appendingPathComponent("transcript.json")),
+                  index["transcript_sha256"] as? String == TranscriptHQDocument.sha(raw),
+                  let hashes = index["files"] as? [String: String],
+                  let markdown = try? Data(contentsOf: materials.appendingPathComponent("Транскрипт.md"))
+            else { return false }
+            return hashes["Транскрипт.md"] == TranscriptHQDocument.sha(markdown)
         }
         guard let (report, _) = try? TranscriptHQDocument.json(materials.appendingPathComponent(".file-modes.json")),
               (report["session_id"] as? String).flatMap(UUID.init(uuidString:)) == id,
@@ -110,22 +126,33 @@ struct FileJob: Equatable {
               let raw = try? Data(contentsOf: folder.appendingPathComponent("transcript.json")),
               report["transcript_sha256"] as? String == TranscriptHQDocument.sha(raw),
               let names = report["files"] as? [String], !names.isEmpty else { return false }
-        return names.allSatisfy { name in
-            guard !name.isEmpty, (name as NSString).lastPathComponent == name,
-                  let info = try? materials.appendingPathComponent(name).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-            else { return false }
-            return info.isRegularFile == true && info.isSymbolicLink != true && (info.fileSize ?? 0) > 0
-        }
+        return names.allSatisfy(validFile)
     }
 
-    /// Child-only key for a cloud voice chosen in this folder's job.
-    static func environment(folder: URL, credential: (String) -> String?) throws -> [String: String] {
+    /// Ask only for this import. This must not change automatic call recording.
+    @MainActor static func confirmExternalProcessing(_ file: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = L10n.format("Разрешить внешнюю обработку файла «{0}»?", file)
+        alert.informativeText = L10n.text("Выбранные сервисы могут получить аудио или текст этого файла. Настройки записи звонков не изменятся.")
+        alert.addButton(withTitle: L10n.text("Разрешить"))
+        alert.addButton(withTitle: L10n.text("Не сейчас"))
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Check the selected file services before any Keychain lookup, including on retry.
+    static func environment(folder: URL, allowsCloud: Bool, credential: (String) -> String?) throws -> [String: String] {
         let file = folder.appendingPathComponent(fileName)
-        guard let data = try? Data(contentsOf: file),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let modes = object["modes"] as? [String], modes.contains("dub"),
-              let voice = (object["voice"] as? [String: Any])?["provider"] as? String,
-              let provider = FileVoiceProvider(rawValue: voice), let name = provider.credential,
+        let object = try TranscriptHQDocument.json(file).0
+        let modes = object["modes"] as? [String] ?? []
+        let translation = object["translation"] as? [String: Any]
+        let voice = object["voice"] as? [String: Any]
+        let provider = (voice?["provider"] as? String).flatMap(FileVoiceProvider.init(rawValue:))
+        let customVoice = voice?["provider"] as? String == "command" || (voice?["command"] != nil && (provider == nil || provider == .auto))
+        let externalVoice = modes.contains("dub") && (provider?.credential != nil || customVoice)
+        if !allowsCloud && (externalVoice || translation?["provider"] as? String == "backend") {
+            throw CallError("Обработка файла отменена")
+        }
+        guard modes.contains("dub"), let provider, let name = provider.credential,
               let variable = provider.environment else { return [:] }
         guard let key = credential(name), !key.isEmpty else {
             throw CallError(L10n.format("Для озвучки через {0} нужен ключ. Добавь его в «Подключения».", provider.title))
@@ -228,10 +255,6 @@ struct FileTargetLanguage: Identifiable, Hashable {
 
     func start(root: URL = SessionRecording.root) {
         guard canStart, let file, let hq else { return }
-        if preset.speaks, let name = voice.credential, (TranscriptHQConfiguration.savedCredential(name) ?? "").isEmpty {
-            message = L10n.format("Для озвучки через {0} нужен ключ. Добавь его в «Подключения».", voice.title)
-            return
-        }
         importing = true; message = "Готовлю файл…"; runID = nil
         defaults.set(preset.rawValue, forKey: Self.presetKey(kind)); defaults.set(target, forKey: Self.targetKey)
         defaults.set(voice.rawValue, forKey: Self.voiceKey)
@@ -334,8 +357,6 @@ struct FileSubtitleChoices: View {
 struct VoiceFileControls: View {
     @ObservedObject var controller: FileDropController
     @ObservedObject var hq: TranscriptHQ
-    @ObservedObject var vm: Interpreter
-    @ObservedObject var settings: MeetingProcessingController
     let open: (PreferencesPage) -> Void
 
     var body: some View {
@@ -347,7 +368,7 @@ struct VoiceFileControls: View {
                 FileJobTargetRow(controller: controller, open: open)
             }
             FileJobStatus(controller: controller)
-            FileJobFooter(controller: controller, hq: hq, vm: vm, settings: settings)
+            FileJobFooter(controller: controller, hq: hq)
         }.padding(.horizontal, 6)
     }
 }
@@ -373,8 +394,6 @@ struct VideoProcessingControls: View {
     let preset: FileJobPreset
     @ObservedObject var controller: FileDropController
     @ObservedObject var hq: TranscriptHQ
-    @ObservedObject var vm: Interpreter
-    @ObservedObject var settings: MeetingProcessingController
     let open: (PreferencesPage) -> Void
 
     var body: some View {
@@ -391,7 +410,7 @@ struct VideoProcessingControls: View {
                 VoiceSettingSwitch(title: "Вшить субтитры в видео", icon: "captions.bubble", value: $controller.burnSubtitles)
             }
             FileJobStatus(controller: controller)
-            FileJobFooter(controller: controller, hq: hq, vm: vm, settings: settings)
+            FileJobFooter(controller: controller, hq: hq)
         }.padding(.horizontal, 6)
     }
 }
@@ -420,8 +439,6 @@ private struct FileProcessAction: ButtonStyle {
 private struct FileJobFooter: View {
     @ObservedObject var controller: FileDropController
     @ObservedObject var hq: TranscriptHQ
-    @ObservedObject var vm: Interpreter
-    @ObservedObject var settings: MeetingProcessingController
 
     @ViewBuilder var body: some View {
         if let id = controller.runID, let job = hq.jobs[id], !job.failed {
@@ -440,8 +457,15 @@ private struct FileJobFooter: View {
                 }
                 if !job.fileError.isEmpty { Text(L10n.text(job.fileError)).modifier(VoiceSettingNote()).textSelection(.enabled) }
             } else {
-                ProgressView(value: job.fraction).tint(StudioGlassPalette.activeTrack).padding(.horizontal, 8).padding(.top, 8)
-                Text(L10n.text(job.message)).modifier(VoiceSettingNote())
+                if job.waitingForManual || job.message == "В очереди" {
+                    Text(L10n.text(job.message)).modifier(VoiceSettingNote())
+                } else {
+                    ProgressView(value: job.fraction)
+                        .tint(StudioGlassPalette.activeTrack).padding(.horizontal, 8).padding(.top, 8)
+                        .accessibilityLabel(L10n.text(job.message))
+                    Text([job.title, job.estimate].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .monospacedDigit().modifier(VoiceSettingNote())
+                }
             }
         } else if let id = controller.runID, let job = hq.jobs[id] {
             Text(L10n.text(job.fileError.isEmpty ? job.message : job.fileError)).modifier(VoiceSettingNote()).textSelection(.enabled)
@@ -450,7 +474,6 @@ private struct FileJobFooter: View {
         // that applies the current options (including changes made after it).
         if controller.runID == nil || controller.runID.map({ !hq.isProcessing($0) }) == true {
             Button {
-                if settings.requiresConsent && !vm.presentAutomaticCallConsent() { return }
                 controller.start()
             } label: {
                 HStack(spacing: 8) {

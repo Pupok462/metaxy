@@ -166,13 +166,13 @@ final class Interpreter:ObservableObject {
         guard sources.contains(next) else { return }
         if sourceID != next.id { sourceID = next.id }
         let permit = MeetingPermit(source: next, providers: eligibleProviders, reviewPolicy: reviewPolicy, usesSharedLoopback: duplex)
-        if !manualLaunchSetupOpen, !firstLaunchSetupActive, autoConnectGranted, !anotherVersionRunning, readyBeforeConsent {
+        if !manualLaunchSetupOpen, !firstLaunchSetupActive, autoConnectGranted, !anotherVersionRunning, readyForAutomaticCall {
             startSession(automatic: permit)
         } else {
             let message = "Обнаружен разговор в " + next.name + "."
             if autoMeetingStatus != message { autoMeetingStatus = message }
             if meetingPromptBundle != next.bundle { meetingPromptBundle = next.bundle }
-            if !manualLaunchSetupOpen, !firstLaunchSetupActive, !diagnosticActivityInProgress, let blocker = firstStartBlocker,
+            if !manualLaunchSetupOpen, !firstLaunchSetupActive, !diagnosticActivityInProgress, let blocker = automaticCallBlocker,
                startIssue?.target != blocker.id || startIssue?.message != blocker.detail {
                 reportStartIssue(blocker.id)
             }
@@ -443,7 +443,8 @@ final class Interpreter:ObservableObject {
         self.voiceMeter = voiceMeter ?? LocalMicrophoneMeter()
         self.callMonitor = callMonitor ?? CallMonitor()
         self.meetingProcessing = MeetingProcessingController(defaults: defaults)
-        self.transcriptHQ = transcriptHQ ?? TranscriptHQ(configuration: { try .configured(defaults: defaults) }, currentConsent: { defaults.bool(forKey: Self.automaticConsentKey) }, automaticProcessing: { MeetingProcessingSettings.automatic(defaults: defaults) })
+        self.transcriptHQ = transcriptHQ ?? TranscriptHQ(configuration: { try .configured(defaults: defaults) }, currentConsent: { defaults.bool(forKey: Self.automaticConsentKey) },
+            fileConsent: { FileJob.confirmExternalProcessing($0) }, automaticProcessing: { MeetingProcessingSettings.automatic(defaults: defaults) })
         self.recordingFinalizer = recordingFinalizer ?? { writer, captureFailed in
             await Task.detached(priority: .utility) { writer.finish(captureFailed: captureFailed) }.value
         }
@@ -1064,6 +1065,37 @@ final class Interpreter:ObservableObject {
         // A deliberately muted microphone stays muted. Translated modes belong to one call.
         outgoingMode = defaults.string(forKey: "outgoingMode") == OutgoingMode.muted.rawValue ? .muted : .original
     }
+    @Published var lockedCredentials: Set<StudioCredential> = []
+
+    func restoreCredential(_ slot: StudioCredential, result: KeyStore.SmokeKeyAccess) {
+        switch result {
+        case .unavailable:
+            lockedCredentials.insert(slot)
+        case .missing:
+            lockedCredentials.remove(slot)
+        case .available(let value):
+            lockedCredentials.remove(slot)
+            self[keyPath: slot.field] = value
+            credentialCapabilities[slot] = ProviderValidation.loadCapabilities(slot, key: value, workspace: qwenWorkspace)
+            if let engine = slot.validatedEngine, engine.requiresDuplexValidation,
+               ProviderValidation.stored(engine: engine, key: value, workspace: qwenWorkspace) {
+                validatedExpansion.insert(engine)
+                expansionStatus[engine] = "RU ↔ EN ✓"
+            }
+        }
+    }
+
+    func unlockCredential(_ slot: StudioCredential,
+                          read: @escaping @Sendable (String?) -> KeyStore.SmokeKeyAccess = { KeyStore.readCredential($0) }) async {
+        guard canManageCredentials, lockedCredentials.contains(slot), self[keyPath: slot.field].isEmpty else { return }
+        checking = true
+        defer { checking = false }
+        let result = await Task.detached(priority: .userInitiated) { read(slot.service) }.value
+        guard !active, self[keyPath: slot.field].isEmpty else { return }
+        restoreCredential(slot, result: result)
+        if case .available = result { consent = false }
+    }
+
     func initialize(){
         guard !initialized else{return}
         initialized=true
@@ -1092,10 +1124,8 @@ final class Interpreter:ObservableObject {
         manualMicrophone=false
         copilotEnabled=duplex
         let savedIn=defaults.string(forKey:"inEngine"),savedOut=defaults.string(forKey:"outEngine")
-        // SecItemCopyMatching may synchronously request the user's Keychain
-        // approval. Never call it on the SwiftUI/AppKit main actor at startup.
         refresh()
-        notice="Загружаем ключи из Связки ключей. Если macOS спросит разрешение, подтверди его."
+        notice="Загружаем ключи из Связки ключей…"
         // Sleep kills taps, BlackHole and sockets. Fail open: stop and return
         // the original call audio; never restart a paid session on wake.
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -1105,39 +1135,10 @@ final class Interpreter:ObservableObject {
                 self.stop("Mac ушёл в сон — перевод остановлен, оригинал звонка возвращён. После пробуждения начни сеанс заново.")
             }
         }
-        // The Keychain prompt can hide behind other windows; say so instead
-        // of an endless "loading" state. Loading itself is not cut short:
-        // clearing keysLoading early would let saveSettings persist a partial profile.
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(30))
-            guard let self, self.keysLoading else { return }
-            self.notice = "Связка ключей ждёт подтверждения. Найди окно macOS «Связка ключей» (может быть за другими окнами) и нажми «Разрешить»."
-        }
-        Task{[weak self] in
-            let loaded=await Task.detached(priority:.userInitiated){
-                var values=["openai":KeyStore.load()]
-                // Gemini is historical and cannot be selected; don't trigger
-                // an unnecessary Keychain prompt for its archived key.
-                for name in ["eleven","responses","qwen","soniox","pinch","byteplus","deepl"]{
-                    values[name]=KeyStore.loadProvider(name)
-                }
-                return values
-            }.value
-            guard let self else{return}
-            self.key=loaded["openai"] ?? ""
-            self.elevenKey=loaded["eleven"] ?? "";self.textKey=loaded["responses"] ?? ""
-            self.qwenKey=loaded["qwen"] ?? "";self.sonioxKey=loaded["soniox"] ?? ""
-            self.pinchKey=loaded["pinch"] ?? "";self.byteplusKey=loaded["byteplus"] ?? "";self.deeplKey=loaded["deepl"] ?? ""
-            for slot in StudioCredential.allCases {
-                if let state = ProviderValidation.loadCapabilities(slot, key: self[keyPath: slot.field], workspace: self.qwenWorkspace) {
-                    self.credentialCapabilities[slot] = state
-                }
-            }
-            for engine in VoiceEngine.liveChoices where engine.requiresDuplexValidation {
-                if ProviderValidation.stored(engine:engine,key:self.keyForEngine(engine),workspace:self.qwenWorkspace){
-                    self.validatedExpansion.insert(engine);self.expansionStatus[engine]="RU ↔ EN ✓"
-                }
-            }
+        Task { [weak self] in
+            let loaded = await Task.detached(priority: .userInitiated) { KeyStore.startupCredentials() }.value
+            guard let self else { return }
+            for (slot, result) in loaded { self.restoreCredential(slot, result: result) }
             if let saved=self.restorableEngine(savedIn) ?? self.restorableEngine(savedOut) {
                 self.inEngine=saved; self.outEngine=saved
             }

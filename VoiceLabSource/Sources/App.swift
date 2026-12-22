@@ -374,9 +374,9 @@ struct ContentView:View {
         case .coaching: NotebookReviewPanel(vm: vm, previewReview: pages.previewReview, initiallyShowingHistory: pages.previewReviewHistory, focusID: pages.reviewFocusID)
         case .records: records
         case .recordingRetention: MeetingRecordingRetentionControls(settings: vm.meetingProcessing, back: pages.back)
-        case .voiceFile: VoiceFileControls(controller: .shared, hq: vm.transcriptHQ, vm: vm, settings: vm.meetingProcessing, open: pages.open)
+        case .voiceFile: VoiceFileControls(controller: .shared, hq: vm.transcriptHQ, open: pages.open)
         case .videoFile: VideoFileControls(controller: .shared, open: pages.open)
-        case .videoProcessing(let preset): VideoProcessingControls(preset: preset, controller: .shared, hq: vm.transcriptHQ, vm: vm, settings: vm.meetingProcessing, open: pages.open)
+        case .videoProcessing(let preset): VideoProcessingControls(preset: preset, controller: .shared, hq: vm.transcriptHQ, open: pages.open)
         case .fileTarget: FileTargetChoices(controller: .shared, back: pages.back)
         case .fileVoice: FileVoiceChoices(controller: .shared, back: pages.back)
         case .fileSubtitles: FileSubtitleChoices(controller: .shared, back: pages.back)
@@ -597,6 +597,15 @@ struct ContentView:View {
             }
             RunLoop.main.run()
             return
+        }
+        // These fixtures access AppKit or the pointer before their first async step.
+        // On a headless Mac return EX_UNAVAILABLE instead of aborting in AppKit.
+        let displayFixtures: Set<String> = ["--first-launch-smoke", "--first-launch-preview",
+            "--connection-health-smoke", "--v2-orb-glass-smoke", "--v2-orb-stability-smoke",
+            "--v2-orb-motion-smoke", "--v2-volume-smoke"]
+        if !displayFixtures.isDisjoint(with: CommandLine.arguments.dropFirst()), !NativeUISmoke.hasWindowServer {
+            FileHandle.standardError.write(Data((NativeUISmoke.unavailable + "\n").utf8))
+            exit(69)
         }
         if let flag=CommandLine.arguments.firstIndex(of:"--first-launch-smoke"), CommandLine.arguments.count == flag+2 {
             let directory=URL(fileURLWithPath:CommandLine.arguments[flag+1],isDirectory:true)

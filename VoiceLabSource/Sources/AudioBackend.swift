@@ -916,11 +916,23 @@ final class CameraMic: Capture {
     }
 }
 
+// Both the recorder and translator can reach this path during a normal pause.
+// Never enumerate screen content just to ask for a new permission.
+enum CallScreenAccess {
+    static func requireExistingGrant(preflight: () -> Bool = { CGPreflightScreenCaptureAccess() }) throws {
+        guard preflight() else {
+            throw CallError("Проверь источник и доступ Metaxy к записи системного звука")
+        }
+    }
+}
+
 @MainActor
 final class ScreenFallback:Capture {
     private var stream:SCStream?
     private var receiver:CaptureReceiver?
     func start(source:Source,continuation:AsyncStream<CapturedPCM>.Continuation,packetBytes:Int=AudioCodec.packetBytes,onOverflow:@escaping @Sendable () -> Void = {},onError:@escaping @Sendable(String)->Void) async throws {
+        try Task.checkCancellation()
+        try CallScreenAccess.requireExistingGrant()
         let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:false)
         try Task.checkCancellation()
         guard source.presence() == .present, let display=content.displays.first,

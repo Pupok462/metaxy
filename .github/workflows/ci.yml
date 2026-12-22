@@ -15,16 +15,29 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Verify public source and audio provenance
         run: |
           python3 scripts/public_source.py check
           python3 scripts/localization_audit.py
           python3 -m unittest discover -s scripts -p '*_tests.py' -q
+      - name: Exercise subtitle rendering and video dubbing with FFmpeg
+        working-directory: VoiceLabSource/Transcriber
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          fi
+          ffmpeg -version
+          python3 -m unittest -v tests.test_file_modes tests.test_captioning
   macos:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Verify publication boundary
         run: make verify
       - name: Check Apple Silicon and toolchain

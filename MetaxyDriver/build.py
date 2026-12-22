@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -40,6 +41,25 @@ def source_archive(destination: Path) -> Path:
                 raise ValueError(f'Expected regular source file: {name}')
             out.add(path, arcname=f'MetaxyDriver-{VERSION}/{name}', recursive=False)
     return archive
+
+
+def write_icon(iconset: Path, destination: Path) -> None:
+    """Pack the rendered PNGs directly, as in the app's Orbit icon generator."""
+    variants = (('icp4', 16, 1), ('icp5', 32, 1), ('icp6', 32, 2),
+                ('ic07', 128, 1), ('ic08', 256, 1), ('ic09', 512, 1),
+                ('ic10', 512, 2), ('ic11', 16, 2), ('ic12', 32, 2),
+                ('ic13', 128, 2), ('ic14', 256, 2))
+    chunks = []
+    for code, size, scale in variants:
+        suffix = '@2x' if scale == 2 else ''
+        path = iconset / f'icon_{size}x{size}{suffix}.png'
+        png = path.read_bytes()
+        if (not png.startswith(b'\x89PNG\r\n\x1a\n') or png[12:16] != b'IHDR'
+                or png[16:24] != struct.pack('>II', size * scale, size * scale)):
+            raise ValueError(f'Invalid icon or dimensions: {path.name}')
+        chunks.append(struct.pack('>4sI', code.encode('ascii'), len(png) + 8) + png)
+    payload = b''.join(chunks)
+    destination.write_bytes(struct.pack('>4sI', b'icns', len(payload) + 8) + payload)
 
 
 def build(destination: Path, work: Path) -> Path:
@@ -77,7 +97,7 @@ def build(destination: Path, work: Path) -> Path:
         slices.append(output)
     run('xcrun', 'lipo', '-create', *slices, '-output', executable)
     run('xcrun', 'swift', ROOT / 'GenerateIcon.swift', work / 'Metaxy.iconset')
-    run('iconutil', '-c', 'icns', work / 'Metaxy.iconset', '-o', resources / 'Metaxy.icns')
+    write_icon(work / 'Metaxy.iconset', resources / 'Metaxy.icns')
     identity = os.environ.get('METAXY_DRIVER_SIGN_IDENTITY', '-')
     run('codesign', '--force', '--timestamp=none' if identity == '-' else '--timestamp',
         '--sign', identity, driver)

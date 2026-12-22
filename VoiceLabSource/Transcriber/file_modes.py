@@ -62,14 +62,19 @@ class FileModeError(Exception):
 # ---------------------------------------------------------------- job & input
 
 def read_job(folder):
+    return _job_snapshot(folder)[0]
+
+
+def _job_snapshot(folder):
     path = Path(folder) / JOB_FILE
     if not path.is_file() or path.is_symlink():
-        return None
+        return None, None
     try:
-        job = json.loads(path.read_text(encoding="utf-8"))
+        data = path.read_bytes()
+        job = json.loads(data)
     except (ValueError, OSError):
         raise FileModeError("Задание обработки файла повреждено.") from None
-    return validate_job(job)
+    return validate_job(job), _sha(data)
 
 
 def validate_job(job):
@@ -78,6 +83,9 @@ def validate_job(job):
     modes = job.get("modes", [])
     if not isinstance(modes, list) or any(m not in MODES for m in modes):
         raise FileModeError("Неизвестный режим обработки файла.")
+    for field in ("subtitles", "translation", "voice", "mix"):
+        if job.get(field) is not None and not isinstance(job[field], dict):
+            raise FileModeError("Задание обработки файла повреждено.")
     target = job.get("target_language", "")
     needs_target = "translate" in modes or "dub" in modes or (
         "subtitles" in modes and (job.get("subtitles") or {}).get("language", "target") != "source")
@@ -106,10 +114,11 @@ def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def load_segments(folder):
+def load_segments(folder, *, raw=None):
     """Segments with timing and speakers; text from `clean` when it matches this transcript."""
     folder = Path(folder)
-    raw = (folder / "transcript.json").read_bytes()
+    if raw is None:
+        raw = (folder / "transcript.json").read_bytes()
     transcript = json.loads(raw)
     texts = {}
     try:
@@ -627,7 +636,8 @@ def speaker_references(folder, manifest, segments, work, limit_ms=12000):
 # ------------------------------------------------------------------- video
 
 def has_video(path):
-    probe = subprocess.run([_ffmpeg(), "-hide_banner", "-nostdin", "-i", str(path)], capture_output=True, text=True)
+    probe = subprocess.run([_ffmpeg(), "-hide_banner", "-nostdin", "-i", str(path)],
+                           capture_output=True, text=True, errors="replace", timeout=60)
     return any("Video:" in line and "attached pic" not in line for line in probe.stderr.splitlines())
 
 
@@ -810,19 +820,26 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
         translate=translate_cues, synthesizer=Synthesizer, aligner=None):
     """Run the job in `folder`. Returns produced file names, or None when there is no job."""
     folder = Path(folder)
-    job = read_job(folder)
+    job, job_hash = _job_snapshot(folder)
     if job is None or not job["modes"]:
         return None
     manifest = json.loads((folder / "manifest.json").read_bytes())
-    transcript, segments, names = load_segments(folder)
+    raw = (folder / "transcript.json").read_bytes()
+    transcript, segments, names = load_segments(folder, raw=raw)
+    raw_hash = _sha(raw)
+    del raw
     if not segments:
         raise FileModeError("В записи не найдено речи.")
     original_info = manifest.get("original_import") or {}
     original = folder / original_info["file"] if original_info.get("file") else None
     if original is not None and (original.is_symlink() or not original.is_file()):
         original = None
-    video = bool(original and has_video(original))
-    size = video_size(original) if video else (1080, 1920)
+    needs_media = "subtitles" in job["modes"] or "dub" in job["modes"]
+    try:
+        video = bool(needs_media and original and has_video(original))
+        size = video_size(original) if video else (1080, 1920)
+    except FileNotFoundError:
+        raise FileModeError("Для этой обработки нужен FFmpeg. Установи его отдельно и добавь в PATH.") from None
     materials = folder / "Материалы"
     materials.mkdir(exist_ok=True, mode=0o700)
     work_root = folder / "processors" / WORK
@@ -844,8 +861,15 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
                                "target": target, "prompt": PROMPT}, sort_keys=True, ensure_ascii=False).encode())
         cache = work_root / f"translation-{key[:24]}.json"
         if cache.is_file() and not cache.is_symlink():
-            translated = json.loads(cache.read_bytes())["texts"]
-        else:
+            try:
+                saved = json.loads(cache.read_bytes())
+                texts = saved.get("texts") if isinstance(saved, dict) else None
+                if (isinstance(texts, dict) and saved.get("target") == target
+                        and all(isinstance(texts.get(c["id"]), str) and texts[c["id"]].strip() for c in cues)):
+                    translated = texts
+            except ValueError:
+                pass  # A partial checkpoint can still be usable.
+        if translated is None:
             translated = asyncio.run(translate_in_order(cues, job, backend, credentials, emit, translate, cache))
             _write(cache, json.dumps({"backend": backend.get("provider", "") + "/" + backend.get("model", ""),
                                       "target": target, "texts": translated}, ensure_ascii=False))
@@ -933,8 +957,12 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
                 report["dub"]["subtitles"] = subtitles_state
         emit("file:dub", 1.0)
 
-    report["job_sha256"] = _sha((folder / JOB_FILE).read_bytes())
-    report["transcript_sha256"] = _sha((folder / "transcript.json").read_bytes())
+    # Do not label old exports with new inputs if a file changed mid-render.
+    if (_sha((folder / JOB_FILE).read_bytes()) != job_hash
+            or _sha((folder / "transcript.json").read_bytes()) != raw_hash):
+        raise FileModeError("Файл задания или транскрипт изменился. Повтори обработку.")
+    report["job_sha256"] = job_hash
+    report["transcript_sha256"] = raw_hash
     report["files"] = produced
     _write(materials / ".file-modes.json", json.dumps(report, ensure_ascii=False, sort_keys=True, indent=1))
     return produced

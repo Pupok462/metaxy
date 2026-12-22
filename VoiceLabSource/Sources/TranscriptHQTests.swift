@@ -194,8 +194,23 @@ private actor HQFinalizationGate {
             let history = TranscriptHQ()
             history.restoreHistory(in: root)
             check(history.jobs[export.sessionID]?.fileDone == true, "restored media needs no meeting review")
+            try Data().write(to: subtitle)
+            check(!FileJob.hasResult(in: export.directory, id: export.sessionID, clean: true), "empty result is never ready")
+            try FileManager.default.removeItem(at: subtitle)
+            try FileManager.default.createSymbolicLink(at: subtitle, withDestinationURL: options)
+            check(!FileJob.hasResult(in: export.directory, id: export.sessionID, clean: true), "linked result is never ready")
             try FileManager.default.removeItem(at: subtitle)
             check(!FileJob.hasResult(in: export.directory, id: export.sessionID, clean: true), "missing export cannot restore success")
+            try writeJSON(["modes": [String]()], options)
+            let markdown = materials.appendingPathComponent("Транскрипт.md")
+            try Data("verified".utf8).write(to: markdown)
+            try writeJSON(["session_id": exportID, "clean": true,
+                           "transcript_sha256": TranscriptHQDocument.sha(Data(contentsOf: transcript)),
+                           "files": ["Транскрипт.md": TranscriptHQDocument.sha(Data(contentsOf: markdown))]],
+                          materials.appendingPathComponent(".exports.json"))
+            check(FileJob.hasResult(in: export.directory, id: export.sessionID, clean: true), "current text export is ready")
+            try Data("stale".utf8).write(to: markdown)
+            check(!FileJob.hasResult(in: export.directory, id: export.sessionID, clean: true), "stale text export cannot restore success")
             var configReads = 0
             let manual = TranscriptHQ(configuration: { configReads += 1; throw CallError("synthetic manual launch") }, credential: { _ in nil }, automaticProcessing: { false })
             let manualRecording = ClosedCallRecording(sessionID: id, directory: writer.directory, duration: 6, complete: true)

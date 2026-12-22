@@ -47,6 +47,14 @@ class LocalResearchBoundaryTests(unittest.TestCase):
         approved = public_source.check(self.root)
         self.assertFalse(set(local).intersection(approved))
 
+    def test_private_settings_are_excluded_even_without_git(self):
+        names = ("scripts/credentials.json", "scripts/.env.local.json",
+                 "VoiceLabSource/Transcriber/processors/clean/local-personalization.json",
+                 "MetaxyNativeDriver/resources/Credentials.json")
+        private = {self.write(name) for name in names}
+        (self.root / ".git").rename(self.root / ".git-disabled")
+        self.assertTrue(private.isdisjoint(public_source.check(self.root)))
+
     def test_application_and_maintained_tests_stay_publishable(self):
         names = ('VoiceLabSource/Sources/App.swift',
                  'VoiceLabSource/Sources/CallReadinessTests.swift',

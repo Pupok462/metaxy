@@ -12,7 +12,13 @@ test:
 	case "$$app" in /*) ;; *) app="$$PWD/$$app" ;; esac; \
 	python3 scripts/build_status.py --app "$$app" --require-current && \
 	"$$app/Contents/MacOS/LiveCallTranslator" --self-test && \
-	cd VoiceLabSource/Transcriber && VOICE_LAB_ASR_RUNTIME="$$app/Contents/Resources/TranscriberRuntime" python3 -m unittest discover -s tests -q
+	cd VoiceLabSource/Transcriber && \
+	export VOICE_LAB_ASR_RUNTIME="$$app/Contents/Resources/TranscriberRuntime" && \
+	if [[ "$$METAXY_TEST_HTTP" == socketpair ]]; then \
+		python3 -m tests.socketpair_suite; \
+	else \
+		python3 -m unittest discover -s tests -q; \
+	fi
 verify:
 	python3 scripts/public_source.py check
 	python3 scripts/localization_audit.py

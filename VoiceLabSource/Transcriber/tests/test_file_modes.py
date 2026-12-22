@@ -129,6 +129,11 @@ class CueTests(unittest.TestCase):
         # Source-language subtitles need no target language.
         fm.validate_job({"schema_version": 1, "modes": ["subtitles"], "subtitles": {"language": "source"}})
 
+    def test_malformed_nested_options_report_a_job_error(self):
+        for field in ("subtitles", "mix", "translation", "voice"):
+            with self.subTest(field=field), self.assertRaises(fm.FileModeError):
+                fm.validate_job({"schema_version": 1, "modes": ["subtitles"], field: ["invalid"]})
+
     def test_place_never_overlaps_and_speeds_up(self):
         require_ffmpeg(self)
         cues = [{"id": "a", "start_ms": 0}, {"id": "b", "start_ms": 1000}]
@@ -219,11 +224,15 @@ class RunTests(unittest.TestCase):
     def job(self, **job):
         (self.root / "file-job.json").write_text(json.dumps(dict({"schema_version": 1}, **job)))
 
-    def run_job(self, aligner=None):
+    def _backend_config(self):
         backend = {"type": "local", "provider": "fake", "model": "m", "protocol": "ollama", "base_url": "http://127.0.0.1:1"}
         path = self.root / "processors.json"
         path.write_text(json.dumps({"schema_version": 1, "default_backend": "x", "backends": {"x": backend}}))
-        return fm.run(self.root, translate=self.translate, synthesizer=self.synthesizer, processor_config=path, aligner=aligner)
+        return path
+
+    def run_job(self, aligner=None):
+        return fm.run(self.root, translate=self.translate, synthesizer=self.synthesizer,
+                      processor_config=self._backend_config(), aligner=aligner)
 
     def test_no_job_is_a_noop(self):
         self.assertIsNone(fm.run(self.root))
@@ -279,6 +288,35 @@ class RunTests(unittest.TestCase):
         self.assertIn("Subtitle: mov_text", probe(first))
         self.assertNotIn("Subtitle:", probe(second))
         self.assertNotEqual((materials / second).read_bytes(), previous)
+
+    def test_text_translation_never_probes_video_or_requires_ffmpeg(self):
+        self.job(modes=["translate"], target_language="en")
+        with patch.object(fm, "_ffmpeg", side_effect=FileNotFoundError):
+            self.assertEqual(self.run_job(), ["Перевод.en.md"])
+
+    def test_corrupt_translation_cache_is_rebuilt_then_reused(self):
+        self.job(modes=["translate"], target_language="en")
+        self.run_job()
+        cache = next((self.root / "processors" / fm.WORK).glob("translation-*.json"))
+        for invalid in ("{", "null", '{"texts": {}, "target": "en"}'):
+            cache.write_text(invalid)
+            self.calls.clear()
+            self.run_job()
+            self.run_job()
+            self.assertEqual(self.calls, ["fake"])
+
+    def test_changed_inputs_cannot_certify_stale_translation(self):
+        for name in ("file-job.json", "transcript.json"):
+            with self.subTest(name=name):
+                self.job(modes=["translate"], target_language="en")
+                path = self.root / name
+                def change_input(stage, fraction):
+                    if stage == "file:cues":
+                        path.write_bytes(path.read_bytes() + b" ")
+                with self.assertRaisesRegex(fm.FileModeError, "изменился"):
+                    fm.run(self.root, translate=self.translate, emit=change_input,
+                           processor_config=self._backend_config())
+                self.assertFalse((self.root / "Материалы/.file-modes.json").exists())
 
     def test_translation_prompt_change_invalidates_cache(self):
         self.job(modes=["translate"], target_language="en")
