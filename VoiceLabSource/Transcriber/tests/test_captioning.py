@@ -1,5 +1,6 @@
 """Speech clocks, short layouts, ASS escaping and actual libass highlight frames."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -51,6 +52,39 @@ class CaptionTests(unittest.TestCase):
     def test_estimate_never_crosses_capture_gap(self):
         rows = cap.estimated_words("Один два три четыре пять шесть", [(0, 1000), (5000, 6000)])
         self.assertTrue(all(w["end_ms"] <= 1000 or w["start_ms"] >= 5000 for w in rows))
+
+    def test_caption_exports_preserve_source_spacing(self):
+        measured = [word("字", 100, 250), word("幕", 250, 400), word("，", 400, 400),
+                    word("试", 450, 650), word("验", 650, 850)]
+        self.assertEqual(cap.match_words("字幕，试验", measured, 0, 1800),
+                         [word("字", 100, 250), word("幕 ，", 250, 400),
+                          word("试", 450, 650), word("验", 650, 850)])
+        cases = (
+            ("字幕保持原文", [], (320, 180), "字幕保持原文"),
+            ("字幕，试验", measured, (320, 180), "字幕，试验"),
+            ("字幕 ，试验", measured, (320, 180), "字幕 ，试验"),
+            ("字幕Metaxy 試験", [], (320, 180), "字幕Metaxy 試験"),
+            ("안녕 세계", [], (320, 180), "안녕 세계"),
+            ("字幕保持原文", [], (64, 180), "字幕保\n持原文"),
+        )
+        for source, words, size, expected in cases:
+            with tempfile.TemporaryDirectory() as directory:
+                materials = Path(directory)
+                ass_file, report = fm.write_captions(
+                    materials, [segment(source, words, 1800)], "source", size, True, [])
+                with self.subTest(source=source, size=size):
+                    self.assertEqual(report["phrases"], 1)
+                    self.assertEqual(report["measured_words"], 4 if words else 0)
+                for extension, body_start in ((".srt", 2), (".vtt", 3)):
+                    with self.subTest(source=source, size=size, format=extension):
+                        lines = ass_file.with_suffix(extension).read_text().splitlines()
+                        self.assertEqual("\n".join(lines[body_start:]), expected)
+                with self.subTest(source=source, size=size, format=".ass"):
+                    events = [re.sub(r"\{[^}]*\}", "", line.split(",", 9)[9])
+                              for line in ass_file.read_text().splitlines() if line.startswith("Dialogue:")]
+                    self.assertEqual(set(events), {expected.replace("\n", r"\N")})
+                    for line in expected.splitlines():
+                        self.assertLessEqual(cap.advance(line) * cap.font_size(*size), size[0] * .86)
 
     def test_ass_highlights_current_word_and_neutralizes_override_text(self):
         words = [word("Привет", 100, 350), word("мир", 500, 800)]
