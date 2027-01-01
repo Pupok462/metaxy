@@ -86,6 +86,30 @@ class CaptionTests(unittest.TestCase):
                     for line in expected.splitlines():
                         self.assertLessEqual(cap.advance(line) * cap.font_size(*size), size[0] * .86)
 
+    def test_caption_exports_follow_phrase_times_across_segments(self):
+        first = segment("Первая. Последняя", [word("Первая.", 0, 400), word("Последняя", 1700, 2200)], 2200)
+        for reply_start in (700, 300):
+            reply = {"text": "Ответ", "start_ms": reply_start, "end_ms": 1100,
+                     "words": [word("Ответ", reply_start, 1100)]}
+            expected = [(0, min(400, reply_start), "Первая."),
+                        (reply_start, 1100, "Ответ"), (1700, 2200, "Последняя")]
+            with self.subTest(reply_start=reply_start), tempfile.TemporaryDirectory() as directory:
+                ass_file, report = fm.write_captions(Path(directory), [first, reply], "ru", (1920, 1080), True, [])
+                for extension, separator in ((".srt", ","), (".vtt", ".")):
+                    with self.subTest(format=extension):
+                        rows = re.findall(r"^([\d:.,]+) --> ([\d:.,]+)\n(.+)$",
+                                          ass_file.with_suffix(extension).read_text(), re.MULTILINE)
+                        self.assertEqual(rows, [(fm._stamp(a, separator), fm._stamp(b, separator), text)
+                                                for a, b, text in expected])
+                with self.subTest(format=".ass"):
+                    rows = []
+                    for line in ass_file.read_text().splitlines():
+                        if line.startswith("Dialogue:"):
+                            fields = line.split(",", 9)
+                            rows.append((fields[1], fields[2], re.sub(r"\{[^}]*\}", "", fields[9])))
+                    self.assertEqual(rows, [(cap._stamp(a), cap._stamp(b), text) for a, b, text in expected])
+                self.assertEqual(report["phrases"], 3)
+
     def test_ass_highlights_current_word_and_neutralizes_override_text(self):
         words = [word("Привет", 100, 350), word("мир", 500, 800)]
         phrases, _ = cap.make_phrases([segment("Привет мир", words)])

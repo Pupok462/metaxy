@@ -158,6 +158,8 @@ def make_phrases(segments, width=1080, height=1920):
             phrases.append({"id": str(len(phrases)), "start_ms": group[0]["start_ms"], "end_ms": group[-1]["end_ms"],
                             "words": group, "break": index, "scale": scale, "measured": measured,
                             "text": _join_words(group)})
+    # Phrases from overlapping segments can interleave in time.
+    phrases.sort(key=lambda phrase: phrase["start_ms"])
     # Concurrent speakers share one caption lane; never stack whole paragraphs.
     for current, following in zip(phrases, phrases[1:]):
         current["end_ms"] = min(current["end_ms"], following["start_ms"])
