@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Export file subtitles from the original transcript when the cleanup status has an invalid structure.
 - Keep exporting call transcripts when the previous materials index has an invalid structure.
 - Use the selected original language in subtitle filenames and MP4 track metadata for imported files.
 - Avoid inserting spaces between Han or kana characters when grouping adjacent transcript segments into a turn.
