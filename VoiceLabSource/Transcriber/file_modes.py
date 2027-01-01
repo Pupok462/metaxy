@@ -154,7 +154,7 @@ def join_sentences(segments, gap_ms=1500):
         previous = joined[-1] if joined else None
         if (previous and previous["speaker_id"] == segment["speaker_id"]
                 and segment["start_ms"] - previous["end_ms"] <= gap_ms
-                and not re.search(r"[.!?…»\"]$", previous["text"])):
+                and not re.search(r"[.!?…。！？»\"]$", previous["text"])):
             boundary = previous["text"][-1:] + segment["text"][:1]
             cue_text = previous.get("cue_text", previous["text"])
             separator = cue_separator = " "
