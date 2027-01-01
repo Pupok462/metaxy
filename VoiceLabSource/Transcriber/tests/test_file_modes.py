@@ -269,6 +269,22 @@ class RunTests(unittest.TestCase):
         produced = self.run_job()
         self.assertIn("Клип · субтитры en.mp4", produced)
 
+    def test_source_subtitles_ignore_video_text_in_audio_metadata(self):
+        audio = self.root / "voice.m4a"
+        subprocess.run([fm._ffmpeg(), "-v", "error", "-y", "-i", str(self.root / "incoming-original.wav"),
+                        "-c:a", "aac", "-metadata", "title=Video: recording", str(audio)], check=True)
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["original_import"] = {"file": audio.name, "name": audio.name}
+        manifest_path.write_text(json.dumps(manifest))
+        self.job(modes=["subtitles"], subtitles={"language": "source"})
+
+        produced = self.run_job()
+
+        self.assertIn("Субтитры.ru.srt", produced)
+        self.assertIn("Субтитры.ru.vtt", produced)
+        self.assertFalse(any(name.endswith(".mp4") for name in produced))
+
     def test_reexported_video_gets_fresh_path_and_keeps_open_export(self):
         self.job(modes=["subtitles"], subtitles={"language": "source", "burn": False})
         first = next(n for n in self.run_job() if n.endswith(".mp4"))
