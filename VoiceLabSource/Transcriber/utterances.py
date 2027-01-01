@@ -13,7 +13,8 @@ TURN_MAX_MS = 45000
 
 def split(segment):
     words = captioning.match_words(segment['text_raw'], segment.get('words'),
-                                   segment['start_ms'], segment['end_ms'])
+                                   segment['start_ms'], segment['end_ms'],
+                                   include_separators=True)
     if not words:
         return [segment]
     groups, group = [], []
@@ -31,11 +32,13 @@ def split(segment):
         return [segment]
     result = []
     for i, words in enumerate(groups, 1):
+        text = ''.join(word['separator'] + word['text'] for word in words).lstrip(' ')
+        for word in words:
+            del word['separator']
         row = copy.deepcopy(segment)
         row.update(id=segment['id'] + '.u' + str(i), utterance_parent=segment['id'],
                    start_ms=words[0]['start_ms'], end_ms=words[-1]['end_ms'], words=words,
-                   text_raw=' '.join(w['text'] for w in words), timing_precision='words')
-        row['text'] = row['text_raw']
+                   text_raw=text, text=text, timing_precision='words')
         spans = []
         for span in segment.get('timing_spans', []):
             a, b = max(span['start_ms'], row['start_ms']), min(span['end_ms'], row['end_ms'])

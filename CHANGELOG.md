@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve source spacing when splitting the transcript into timed utterances.
 - Keep measured subtitle timing when accented letters use canonically equivalent Unicode spellings.
 - Respect the halfwidth Japanese full stop `｡` at the end of transcript segments when timing translated subtitles.
 - Keep sentences ending in `。`, `？`, or `！` separate when translating file subtitles.
