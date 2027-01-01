@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Avoid inserting spaces between Han or kana characters when grouping adjacent transcript segments into a turn.
 - Start the next translated phrase where speech resumes when a cue falls on a pause boundary.
 - Preserve source spacing when splitting the transcript into timed utterances.
 - Keep measured subtitle timing when accented letters use canonically equivalent Unicode spellings.
