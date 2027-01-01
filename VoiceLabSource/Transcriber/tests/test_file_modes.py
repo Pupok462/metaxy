@@ -395,6 +395,46 @@ class RunTests(unittest.TestCase):
         produced = self.run_job()
         self.assertIn("Клип · субтитры en.mp4", produced)
 
+    def test_same_language_captions_keep_both_source_and_target(self):
+        self.job(modes=["subtitles"], target_language="ru", subtitles={"language": "both"})
+        produced = self.run_job()
+        materials = self.root / "Материалы"
+        for extension in ("srt", "vtt"):
+            source = f"Субтитры.ru.оригинал.{extension}"
+            target = f"Субтитры.ru.{extension}"
+            self.assertEqual(produced.count(source), 1)
+            self.assertEqual(produced.count(target), 1)
+            source_text = (materials / source).read_text()
+            self.assertIn("Привет.", source_text)
+            self.assertNotIn("EN Привет.", source_text)
+            self.assertIn("EN Привет.", (materials / target).read_text())
+
+        video = materials / "Клип · субтитры ru.mp4"
+        track = subprocess.run([fm._ffmpeg(), "-v", "error", "-i", str(video), "-map", "0:s:0", "-f", "srt", "-"],
+                               check=True, capture_output=True, text=True).stdout
+        self.assertIn("EN Привет.", track)
+
+    def test_same_language_source_captions_survive_video_dub(self):
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["incoming_language"] = "ru-RU"
+        manifest_path.write_text(json.dumps(manifest))
+        self.job(modes=["subtitles", "dub"], target_language="ru-ru", subtitles={"language": "source", "burn": True})
+        produced = self.run_job()
+        materials = self.root / "Материалы"
+        for extension in ("srt", "vtt", "ass"):
+            source = f"Субтитры.ru-RU.оригинал.{extension}"
+            target = f"Субтитры.ru-ru.{extension}"
+            self.assertEqual(produced.count(source), 1)
+            self.assertEqual(produced.count(target), 1)
+            source_text = (materials / source).read_text()
+            self.assertIn("Привет.", source_text)
+            self.assertNotIn("EN ", source_text)
+            target_text = (materials / target).read_text()
+            self.assertIn("EN ", target_text)
+            self.assertIn("Привет.", target_text)
+        self.assertIn("Клип · озвучка ru-ru.mp4", produced)
+
     def test_source_subtitles_ignore_video_text_in_audio_metadata(self):
         audio = self.root / "voice.m4a"
         subprocess.run([fm._ffmpeg(), "-v", "error", "-y", "-i", str(self.root / "incoming-original.wav"),
@@ -403,7 +443,7 @@ class RunTests(unittest.TestCase):
         manifest = json.loads(manifest_path.read_text())
         manifest["original_import"] = {"file": audio.name, "name": audio.name}
         manifest_path.write_text(json.dumps(manifest))
-        self.job(modes=["subtitles"], subtitles={"language": "source"})
+        self.job(modes=["subtitles"], target_language="ru", subtitles={"language": "source"})
 
         produced = self.run_job()
 

@@ -770,22 +770,25 @@ def align_dub(segments, audio, language, work, aligner):
         return "unavailable"  # Subtitles still use actual clip boundaries.
 
 
-def write_captions(materials, segments, language, size, burn, produced):
+def write_captions(materials, segments, language, size, burn, produced, *, distinguish_original=False):
+    stem = f"Субтитры.{language}"
+    if distinguish_original:
+        stem += ".оригинал"
     phrases, counts = captioning.make_phrases(segments, *size)
     texts = {p["id"]: captioning.plain_text(p) for p in phrases}
     for extension, render in (("srt", srt), ("vtt", vtt)):
-        name = f"Субтитры.{language}.{extension}"
+        name = f"{stem}.{extension}"
         _write(materials / name, render(phrases, texts))
         if name not in produced:
             produced.append(name)
     extension = "srt"
     if burn:
         extension = "ass"
-        name = f"Субтитры.{language}.ass"
+        name = f"{stem}.ass"
         _write(materials / name, captioning.ass(phrases, *size))
         if name not in produced:
             produced.append(name)
-    return materials / f"Субтитры.{language}.{extension}", dict(counts, phrases=len(phrases), renderer=captioning.VERSION)
+    return materials / f"{stem}.{extension}", dict(counts, phrases=len(phrases), renderer=captioning.VERSION)
 
 
 def _write(path, data):
@@ -895,13 +898,17 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
         if "subtitles" in job["modes"]:
             wanted = {"source": ["source"], "target": ["target"], "both": ["source", "target"]}[job["subtitles"]["language"]]
             language_of = {"source": manifest.get("incoming_language") or "orig", "target": target}
+            writes_target_captions = "target" in wanted or (video and "dub" in job["modes"])
+            source_name_conflicts = (writes_target_captions
+                                     and str(language_of["source"]).casefold() == target.casefold())
             report["captions"] = {}
             subtitle_paths = {}
             emit("file:subtitles", 0.0)
             for which in wanted:
                 caption_rows = segments if which == "source" else caption_segments(cues, translated)
                 subtitle_paths[which], report["captions"][which] = write_captions(
-                    staged, caption_rows, language_of[which], size, job["subtitles"]["burn"], produced)
+                    staged, caption_rows, language_of[which], size, job["subtitles"]["burn"], produced,
+                    distinguish_original=which == "source" and source_name_conflicts)
             if video and "dub" not in job["modes"]:
                 # With "dub" the subtitles ride inside the dubbed video instead of a second mp4.
                 emit("file:subtitles", 0.05)
