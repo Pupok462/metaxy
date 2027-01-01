@@ -7,6 +7,7 @@
 - Preserve the video stream when exporting subtitles or dubbing for files with embedded cover art.
 - Use the first video and first audio tracks when burning subtitles into a multi-track file.
 - Preserve spacing in Chinese, Japanese, Korean, and mixed-language subtitle exports.
+- Keep subtitle phrases in time order when speech segments from different speakers interleave.
 
 ## 0.15.2 (147) — local candidate, 2026-12-22
 
