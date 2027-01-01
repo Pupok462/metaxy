@@ -49,9 +49,12 @@ def _archive_call_summary(materials):
         return
     try:
         previous = json.loads(index.read_bytes())
+        files = previous.get("files") if isinstance(previous, dict) else None
+        if not isinstance(files, dict):
+            return
         data = old.read_bytes()
         digest = _sha(data)
-        if previous.get("files", {}).get(old.name) != digest:
+        if files.get(old.name) != digest:
             return
     except (ValueError, OSError):
         return

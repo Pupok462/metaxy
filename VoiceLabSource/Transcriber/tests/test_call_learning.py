@@ -1,5 +1,6 @@
 """Call-only learning: original ASR, real translation context, optional backend."""
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,27 @@ class CallLearningTests(unittest.TestCase):
         archived = list((self.root / "Материалы/Архив").glob("*.md"))
         self.assertEqual([path.read_bytes() for path in archived], [old])
         self.assertFalse((self.root / "processors").exists())
+
+    def test_unverified_archive_index_does_not_skip_current_call_export(self):
+        for previous_index in ([], {"files": None}):
+            with self.subTest(previous_index=previous_index):
+                publish(self.root, [])
+                materials = self.root / "Материалы"
+                summary = materials / "Итоги и речь.md"
+                previous_summary = summary.read_bytes()
+                (materials / ".exports.json").write_text(json.dumps(previous_index))
+                transcript_export = materials / "Транскрипт.md"
+                transcript_export.unlink()
+
+                self.assertEqual(self.run_call(), [])
+                self.assertIn("да договорились", transcript_export.read_text())
+                self.assertEqual(summary.read_bytes(), previous_summary)
+                self.assertFalse((materials / "Архив").exists())
+                index = self.index()
+                self.assertEqual(index["pipeline"], "call-v1")
+                self.assertNotIn(summary.name, index["files"])
+                self.assertEqual(index["files"][transcript_export.name],
+                                 hashlib.sha256(transcript_export.read_bytes()).hexdigest())
 
     def test_translation_review_reads_context_without_clean_or_custom_processors(self):
         self.translations()
