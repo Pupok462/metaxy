@@ -264,6 +264,59 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.calls, ["fake"])
         self.assertTrue((self.root / "original.mp4").is_file())
 
+    def test_video_exports_skip_attached_cover(self):
+        ffmpeg = fm._ffmpeg()
+        original = self.root / "original.mp4"
+        cover = self.root / "cover.jpg"
+        remuxed = self.root / "with-cover.mp4"
+        subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=red:s=96x96",
+                        "-frames:v", "1", "-c:v", "mjpeg", "-update", "1", str(cover)], check=True)
+        subprocess.run([ffmpeg, "-v", "error", "-i", str(original), "-i", str(cover),
+                        "-map", "0:v", "-map", "0:a", "-map", "1:v", "-c", "copy",
+                        "-disposition:v:1", "attached_pic", str(remuxed)], check=True)
+
+        def boxes(data):
+            offset = 0
+            while offset < len(data):
+                size = int.from_bytes(data[offset:offset + 4], "big")
+                self.assertGreaterEqual(size, 8)
+                end = offset + size
+                self.assertLessEqual(end, len(data))
+                yield (data[offset + 4:offset + 8], data[offset:end])
+                offset = end
+
+        # Register the metadata cover before the regular tracks without changing sample offsets.
+        data = remuxed.read_bytes()
+        top_level = list(boxes(data))
+        movie_index = next(i for i, (kind, _) in enumerate(top_level) if kind == b"moov")
+        movie = top_level[movie_index][1]
+        children = list(boxes(movie[8:]))
+        metadata_index = next(i for i, (kind, _) in enumerate(children) if kind == b"udta")
+        metadata = children.pop(metadata_index)
+        first_track = next(i for i, (kind, _) in enumerate(children) if kind == b"trak")
+        children.insert(first_track, metadata)
+        top_level[movie_index] = (b"moov", movie[:8] + b"".join(box for _, box in children))
+        reordered = b"".join(box for _, box in top_level)
+        self.assertEqual(len(reordered), len(data))
+        original.write_bytes(reordered)
+
+        first_video = subprocess.check_output([ffmpeg, "-v", "error", "-i", str(original),
+                                               "-map", "0:v:0", "-c:v", "copy", "-frames:v", "1",
+                                               "-f", "image2pipe", "-"])
+        self.assertEqual(first_video, cover.read_bytes())
+        self.assertTrue(fm.has_video(original))
+        with self.subTest(mode="subtitle canvas"):
+            self.assertEqual(fm.video_size(original), (320, 180))
+
+        for mode, settings in (("subtitles", {"subtitles": {"language": "source"}}),
+                               ("dub", {"target_language": "en"})):
+            with self.subTest(mode=mode):
+                self.job(modes=[mode], **settings)
+                exported, = [name for name in self.run_job() if name.endswith(".mp4")]
+                video = self.root / "Материалы" / exported
+                self.assertTrue(fm.has_video(video), exported)
+                self.assertEqual(fm.video_size(video), (320, 180))
+
     def test_subtitles_only_video_keeps_separate_mp4(self):
         self.job(modes=["translate", "subtitles"], target_language="en", subtitles={"language": "target"})
         produced = self.run_job()

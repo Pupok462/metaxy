@@ -650,7 +650,7 @@ CAPTION_SCALE = "scale=2*round(iw*if(gt(sar\\,0)\\,sar\\,1)/2):2*ceil(ih/2),sets
 
 def video_size(path):
     """Displayed frame size, after FFmpeg's autorotation and sample-aspect ratio."""
-    probe = subprocess.run([_ffmpeg(), "-hide_banner", "-nostdin", "-i", str(path), "-map", "0:v:0",
+    probe = subprocess.run([_ffmpeg(), "-hide_banner", "-nostdin", "-i", str(path), "-map", "0:V:0",
                             "-frames:v", "1", "-vf", CAPTION_SCALE + ",showinfo", "-an", "-f", "null", "-"],
                            capture_output=True, text=True, timeout=60)
     match = re.search(r"\[Parsed_showinfo[^\n]*\bn:\s*0\b[^\n]*\bs:(\d+)x(\d+)", probe.stderr)
@@ -707,7 +707,7 @@ def mux_subtitles(original, subtitle, target, language, burn, duration_ms=0, rep
                     return
             raise FileModeError("Не удалось встроить субтитры в видео.")
     base = [ff, "-nostdin", "-y", "-v", "error", "-i", str(original), "-i", str(subtitle),
-            "-map", "0:v:0", "-map", "0:a?", "-map", "1:0", "-c:s", "mov_text",
+            "-map", "0:V:0", "-map", "0:a?", "-map", "1:0", "-c:s", "mov_text",
             "-metadata:s:s:0", f"language={_iso639_2(language)}"]
     _encode(base + ["-c:v", "copy", "-c:a", "aac", str(target)],
             base + ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-c:a", "aac", str(target)])
@@ -721,7 +721,7 @@ def mix_dub(original, dub_wav, target, original_volume, video):
              "[duck][voice]amix=inputs=2:duration=longest:normalize=0[out]")
     base = [ff, "-nostdin", "-y", "-v", "error", "-i", str(original), "-i", str(dub_wav), "-filter_complex", graph]
     if video:
-        base += ["-map", "0:v:0", "-map", "[out]"]
+        base += ["-map", "0:V:0", "-map", "[out]"]
         _encode(base + ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", str(target)],
                 base + ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-c:a", "aac", "-b:a", "192k", str(target)])
     else:
