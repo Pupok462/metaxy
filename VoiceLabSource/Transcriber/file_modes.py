@@ -20,6 +20,7 @@ from __future__ import annotations
 import array
 import asyncio
 import hashlib
+from html import escape
 import json
 import os
 from pathlib import Path
@@ -388,7 +389,8 @@ def srt(cues, texts):
 def vtt(cues, texts):
     rows = ["WEBVTT", ""]
     for cue in cues:
-        rows.append(f"{_stamp(cue['start_ms'], '.')} --> {_stamp(cue['end_ms'], '.')}\n{texts[cue['id']]}\n")
+        text = escape(texts[cue["id"]], quote=False)
+        rows.append(f"{_stamp(cue['start_ms'], '.')} --> {_stamp(cue['end_ms'], '.')}\n{text}\n")
     return "\n".join(rows)
 
 
