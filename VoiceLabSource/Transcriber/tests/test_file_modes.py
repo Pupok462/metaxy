@@ -145,6 +145,48 @@ class CueTests(unittest.TestCase):
                     else:
                         self.assertNotIn("cue_text", joined)
 
+    def test_unspaced_cjk_sentences_split_into_timed_groups(self):
+        for terminal in ("。", "｡", "！", "？"):
+            with self.subTest(terminal=terminal):
+                first = ("今日は駅前の図書館で新しい本を三冊借りました！"
+                         "帰る前に明日使う資料を忘れずに確認しました") + terminal
+                second = ("明日の朝は近所の公園を散歩してみませんか。"
+                          "夕方には友達と駅の近くで一緒に晩ご飯を食べよう！")
+                segment = {"id": "s1", "speaker_id": "p1", "start_ms": 100, "end_ms": 12100,
+                           "text": first + second, "spans": [(100, 4100), (8100, 12100)]}
+
+                cues = fm.make_cues([segment])
+
+                self.assertTrue(all(len(cue["text"]) <= fm.MAX_CUE_CHARS for cue in cues))
+                self.assertEqual([cue["text"] for cue in cues], [first, second])
+                self.assertEqual([(cue["start_ms"], cue["end_ms"]) for cue in cues], segment["spans"])
+
+    def test_internal_cjk_sentence_boundary_keeps_recognizer_fragments_unspaced(self):
+        sentence = "今日は晴れていました。"
+        tail = "日" * 61
+        suffix = "本" * 20
+        segments = [
+            {"id": "s1", "speaker_id": "p1", "start_ms": 0, "end_ms": 4000,
+             "text": sentence + tail, "spans": []},
+            {"id": "s2", "speaker_id": "p1", "start_ms": 4000, "end_ms": 6000,
+             "text": suffix, "spans": []},
+        ]
+
+        cues = fm.make_cues(fm.join_sentences(segments))
+
+        self.assertEqual([cue["text"] for cue in cues], [sentence, tail + suffix])
+
+    def test_cjk_sentence_boundary_keeps_existing_spaces(self):
+        for separator in (" ", "\u3000"):
+            with self.subTest(separator=separator):
+                text = "Metaxy を開きました。" + separator + "設定を確認しました。これで準備できました。"
+                segment = {"id": "s1", "speaker_id": "p1", "start_ms": 0, "end_ms": 3000,
+                           "text": text, "spans": [(0, 3000)]}
+
+                cue, = fm.make_cues([segment])
+
+                self.assertEqual(cue["text"], text)
+
     def test_long_segment_splits_by_voiced_spans(self):
         text = "Первое предложение довольно короткое. " + "Второе предложение заметно длиннее и содержит много слов подряд, " * 3 + "конец."
         segment = {"id": "s-1", "start_ms": 0, "end_ms": 60000, "speaker_id": "a", "text": text,

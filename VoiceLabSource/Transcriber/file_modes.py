@@ -43,6 +43,7 @@ VOICE_PROVIDERS = ("auto", "apple", "command", "openai", "elevenlabs")
 TRANSLATION_PROVIDERS = ("auto", "backend", "none")
 MAX_CUE_CHARS = 84
 MAX_CUE_MS = 7000
+UNSPACED_SENTENCE_BOUNDARY = r"(?<=[。｡！？])(?=[\u3040-\u30ff\u3400-\u9fff])"
 MAX_SPEEDUP = 1.6
 LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]{2,4})?")
 LANGUAGE_NAMES = {
@@ -167,8 +168,10 @@ def join_sentences(segments, gap_ms=1500):
             separator = captioning.fragment_separator(previous["text"], segment["text"])
             cue_separator = " "
             if not separator:
-                left_token = cue_text.rsplit(maxsplit=1)[-1]
-                right_token = segment["text"].split(maxsplit=1)[0]
+                # Insert a split hint only if the text between real boundaries needs it.
+                left_token = re.split(UNSPACED_SENTENCE_BOUNDARY, cue_text.rsplit(maxsplit=1)[-1])[-1]
+                right_token = re.split(UNSPACED_SENTENCE_BOUNDARY, segment["text"].split(maxsplit=1)[0],
+                                       maxsplit=1)[0]
                 if len(left_token) + len(right_token) <= MAX_CUE_CHARS:
                     cue_separator = ""
             # Source captions use clean text; cue construction can still split long joins.
@@ -186,22 +189,25 @@ def join_sentences(segments, gap_ms=1500):
 # ------------------------------------------------------------------- cues
 
 def _pieces(text):
-    """Sentence pieces, then comma pieces, then word chunks, each <= MAX_CUE_CHARS."""
-    out = []
-    for sentence in re.split(r"(?<=[.!?…])\s+", text.strip()):
+    """Split at sentence and word boundaries, retaining the separator before each piece."""
+    parts = re.split(rf"((?<=[.!?…])\s+|{UNSPACED_SENTENCE_BOUNDARY})", text.strip())
+    for boundary, sentence in zip(["", *parts[1::2]], parts[::2]):
+        if not sentence:
+            continue
+        separator = " " if boundary else ""
         if len(sentence) <= MAX_CUE_CHARS:
-            out.append(sentence)
+            yield separator, sentence
             continue
         line = ""
         for word in re.split(r"(?<=[,;:])\s+|\s+", sentence):
             if line and len(line) + 1 + len(word) > MAX_CUE_CHARS:
-                out.append(line)
+                yield separator, line
+                separator = " "
                 line = word
             else:
                 line = (line + " " + word).strip()
         if line:
-            out.append(line)
-    return [p for p in out if p.strip()]
+            yield separator, line
 
 
 def _voiced_timeline(segment):
@@ -228,21 +234,24 @@ def _voiced_timeline(segment):
 def make_cues(segments):
     cues = []
     for segment in segments:
-        pieces = _pieces(segment.get("cue_text", segment["text"]))
-        weights = [len(p) + 1 for p in pieces]
+        pieces = list(_pieces(segment.get("cue_text", segment["text"])))
+        weights = [len(piece) + 1 for _, piece in pieces]
         total = float(sum(weights)) or 1.0
         at, done = _voiced_timeline(segment), 0.0
         groups = []
-        for piece, weight in zip(pieces, weights):
+        for (separator, piece), weight in zip(pieces, weights):
             start = at(done / total, cue_start=True)
             end = at((done + weight) / total)
             done += weight
             # Merge short neighbours so cues stay readable.
-            if groups and len(groups[-1]["text"]) + len(piece) + 1 <= MAX_CUE_CHARS and end - groups[-1]["start_ms"] <= MAX_CUE_MS:
-                groups[-1]["text"] += " " + piece
-                groups[-1]["end_ms"] = end
-            else:
-                groups.append({"text": piece, "start_ms": start, "end_ms": end})
+            if groups:
+                previous = groups[-1]
+                merged = previous["text"] + separator + piece
+                if len(merged) <= MAX_CUE_CHARS and end - previous["start_ms"] <= MAX_CUE_MS:
+                    previous["text"] = merged
+                    previous["end_ms"] = end
+                    continue
+            groups.append({"text": piece, "start_ms": start, "end_ms": end})
         for index, group in enumerate(groups):
             end = max(group["end_ms"], group["start_ms"] + 700)
             cues.append({"id": f'{segment["id"]}.{index}', "segment_id": segment["id"],
