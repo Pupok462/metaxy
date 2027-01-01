@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Show failed offline assertions when a self-test blocks installer packaging.
 - Avoid inserting spaces between Han or kana characters when rejoining transcript fragments for file exports.
 - Keep original and translated subtitles when a file export writes both in the same language.
 - Remove the extra second of silence added to dubbed audio and video exports.
