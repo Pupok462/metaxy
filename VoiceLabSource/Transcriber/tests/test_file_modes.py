@@ -363,6 +363,7 @@ class RunTests(unittest.TestCase):
         materials = self.root / "Материалы"
         for language, first, second in (
             ("ja", "今日は晴れ。", "明日も晴れます。"),
+            ("ja", "今日は晴れ\uff61", "明日も晴れます\uff61"),
             ("zh", "你好吗？", "我很好。"),
             ("ja", "素晴らしい！", "また会いましょう。"),
             ("en", "Today is sunny.", "Tomorrow is sunny too."),
