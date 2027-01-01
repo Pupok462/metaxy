@@ -6,6 +6,7 @@
 - Preserve existing file exports when a render is rejected because its inputs changed.
 - Preserve the video stream when exporting subtitles or dubbing for files with embedded cover art.
 - Use the first video and first audio tracks when burning subtitles into a multi-track file.
+- Preserve spacing in Chinese, Japanese, Korean, and mixed-language subtitle exports.
 
 ## 0.15.2 (147) — local candidate, 2026-12-22
 
