@@ -30,6 +30,57 @@ class CaptionTests(unittest.TestCase):
                       [word("Привет", 0, float("nan"))]):
             self.assertIsNone(cap.match_words("Привет мир", words, 0, 1000))
 
+    def test_caption_exports_keep_measured_times_for_canonical_equivalents(self):
+        composed, decomposed = "Café.", "Cafe\u0301."
+        for display, recognized in ((decomposed, composed), (composed, decomposed), (composed, composed)):
+            with self.subTest(display=ascii(display), recognized=ascii(recognized)):
+                words = [word(recognized, 100, 400), word("Fin.", 1700, 2100)]
+                with tempfile.TemporaryDirectory() as directory:
+                    path, report = fm.write_captions(
+                        Path(directory), [segment(display + " Fin.", words, 2400)], "fr", (1920, 1080), False, [])
+                    self.assertEqual(report["measured_words"], 2)
+                    self.assertEqual(report["estimated_words"], 0)
+                    self.assertEqual(path.read_text(),
+                                     f"1\n00:00:00,100 --> 00:00:00,400\n{display}\n\n"
+                                     "2\n00:00:01,700 --> 00:00:02,100\nFin.\n")
+
+    def test_differing_accents_do_not_use_word_evidence(self):
+        for display, recognized in (
+            ("Café", ["Cafe"]),
+            ("Cafe\u0301", ["Cafe"]),
+            ("Cafe", ["Cafe", "\u0301"]),
+            ("\u0390", ["\u03b9"]),
+            ("\u0958", ["\u0915"]),
+            ("\u0915\u093c", ["\u0915"]),
+            ("\u0915", ["\u0915", "\u093c"]),
+        ):
+            with self.subTest(display=ascii(display), recognized=ascii(recognized)):
+                words = [word(recognized[0], 100, 400)]
+                words.extend(word(mark, 400, 400) for mark in recognized[1:])
+                self.assertIsNone(cap.match_words(display, words, 0, 1000))
+
+    def test_canonical_nukta_forms_keep_measured_times(self):
+        composed, decomposed = "\u0958", "\u0915\u093c"
+        cases = ((composed, [decomposed]), (decomposed, [composed]), (composed, list(decomposed)))
+        for display, recognized in cases:
+            with self.subTest(display=ascii(display), recognized=ascii(recognized)):
+                words = [word(recognized[0], 100, 400)]
+                words.extend(word(mark, 400, 400) for mark in recognized[1:])
+                self.assertEqual(cap.match_words(display, words, 0, 1000), [word(display, 100, 400)])
+
+    def test_canonical_matching_preserves_fragment_boundaries(self):
+        decomposed_kana = "\u304b\u3099"
+        cases = (
+            (decomposed_kana, [word(decomposed_kana, 100, 400)]),
+            ("Cafe\u0301", [word("Cafe", 100, 400), word("\u0301", 400, 400)]),
+            ("Cafe!\u0301", [word("Cafe!", 100, 400)]),
+        )
+        for display, words in cases:
+            with self.subTest(display=ascii(display)):
+                self.assertEqual(cap.match_words(display, words, 0, 1000, include_separators=True),
+                                 [dict(word(display, 100, 400), separator="")])
+        self.assertIsNone(cap.match_words(decomposed_kana, [word("\u304c", 100, 400)], 0, 1000))
+
     def test_phrases_follow_words_and_leave_long_silence_empty(self):
         words = [word("Привет", 100, 350), word("мир", 400, 700), word("снова", 3000, 3400)]
         phrases, report = cap.make_phrases([segment("Привет мир снова", words)])
