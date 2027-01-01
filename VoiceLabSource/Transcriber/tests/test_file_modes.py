@@ -317,6 +317,49 @@ class RunTests(unittest.TestCase):
                 self.assertTrue(fm.has_video(video), exported)
                 self.assertEqual(fm.video_size(video), (320, 180))
 
+    def test_burned_subtitles_keep_first_video_and_optional_first_audio(self):
+        ffmpeg = fm._ffmpeg()
+        original = self.root / "original.mp4"
+        multi = self.root / "multi.mp4"
+        subprocess.run([ffmpeg, "-nostdin", "-v", "error",
+                        "-f", "lavfi", "-i", "color=blue:s=320x180:r=10:d=4",
+                        "-f", "lavfi", "-i", "color=red:s=640x360:r=10:d=4",
+                        "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+                        "-f", "lavfi", "-i", "sine=frequency=880:duration=4",
+                        "-map", "0:v", "-map", "1:v", "-map", "2:a", "-map", "3:a",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac:a:1", "2",
+                        "-metadata:s:a:0", "language=rus", "-metadata:s:a:1", "language=deu",
+                        "-disposition:v:0", "0", "-disposition:v:1", "default",
+                        "-disposition:a:0", "0", "-disposition:a:1", "default", str(multi)], check=True)
+        self.job(modes=["subtitles"], subtitles={"language": "source", "burn": True})
+
+        for with_audio in (True, False):
+            if with_audio:
+                original.write_bytes(multi.read_bytes())
+            else:
+                subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(multi),
+                                "-map", "0:v", "-c", "copy", str(original)], check=True)
+            exported, = [name for name in self.run_job() if name.endswith(".mp4")]
+            video = self.root / "Материалы" / exported
+            probe = subprocess.run([ffmpeg, "-nostdin", "-hide_banner", "-i", str(video)],
+                                   capture_output=True, text=True)
+            audio_streams = [line.strip() for line in probe.stderr.splitlines()
+                             if line.strip().startswith("Stream #") and ": Audio:" in line]
+            pixel = subprocess.check_output([ffmpeg, "-nostdin", "-v", "error", "-i", str(video),
+                                             "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=1:1",
+                                             "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+            red, green, blue = pixel
+            with self.subTest(with_audio=with_audio, stream="video"):
+                self.assertEqual(fm.video_size(video), (320, 180))
+                self.assertGreater(blue, max(red, green) + 150)
+            with self.subTest(with_audio=with_audio, stream="audio"):
+                if with_audio:
+                    audio, = audio_streams
+                    self.assertIn("(rus): Audio:", audio)
+                    self.assertIn("mono", audio)
+                else:
+                    self.assertEqual(audio_streams, [])
+
     def test_subtitles_only_video_keeps_separate_mp4(self):
         self.job(modes=["translate", "subtitles"], target_language="en", subtitles={"language": "target"})
         produced = self.run_job()
