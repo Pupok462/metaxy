@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Remove the extra second of silence added to dubbed audio and video exports.
 - Export audio subtitles even when the file title contains `Video:`.
 - Preserve existing file exports when a render is rejected because its inputs changed.
 - Preserve the video stream when exporting subtitles or dubbing for files with embedded cover art.

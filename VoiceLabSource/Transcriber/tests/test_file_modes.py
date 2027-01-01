@@ -137,13 +137,41 @@ class CueTests(unittest.TestCase):
     def test_place_never_overlaps_and_speeds_up(self):
         require_ffmpeg(self)
         cues = [{"id": "a", "start_ms": 0}, {"id": "b", "start_ms": 1000}]
-        track, report = fm.place(cues, {"a": tone(2.0), "b": tone(0.5)}, 3000)
+        source_frames = 3 * fm.RATE + 1
+        total_ms = source_frames * 1000 / fm.RATE
+        track, report = fm.place(cues, {"a": tone(2.0), "b": tone(0.5)}, total_ms)
         self.assertGreater(report[0]["speedup"], 1.5)
         self.assertGreaterEqual(report[1]["late_ms"], 0)
-        self.assertGreaterEqual(len(track), 3 * fm.RATE)
+        self.assertEqual(len(track), source_frames)
         self.assertEqual(report[0]["start_ms"], 0)
         self.assertLessEqual(report[0]["end_ms"], report[1]["start_ms"])
         self.assertAlmostEqual(report[1]["end_ms"] - report[1]["start_ms"], 500)
+
+    def test_place_keeps_speech_past_the_source_end(self):
+        clip = tone(0.25)
+        track, report = fm.place([{"id": "a", "start_ms": 900}], {"a": clip}, 1000)
+        start_frame = 900 * fm.RATE // 1000
+        self.assertEqual(len(track), start_frame + len(clip))
+        self.assertEqual(track[start_frame:], clip)
+        self.assertEqual(report[0]["end_ms"], 1150)
+
+
+class MixTests(unittest.TestCase):
+    def test_mix_preserves_the_audible_tail_of_either_input(self):
+        require_ffmpeg(self)
+        with tempfile.TemporaryDirectory() as folder:
+            short = Path(folder) / "short.wav"
+            long = Path(folder) / "long.wav"
+            target = Path(folder) / "mixed.m4a"
+            fm.write_wav(short, tone(2.0))
+            fm.write_wav(long, tone(3.5, value=0) + tone(0.5))
+            for original, voice in ((long, short), (short, long)):
+                with self.subTest(longer_input="original" if original == long else "voice"):
+                    fm.mix_dub(original, voice, target, 0.5, video=False)
+                    samples = fm.to_pcm(target)
+                    self.assertAlmostEqual(len(samples) / fm.RATE, 4.0, delta=0.05)
+                    tail = samples[int(3.6 * fm.RATE):int(3.9 * fm.RATE)]
+                    self.assertGreater(max(map(abs, tail)), 1000)
 
 
 class TranslationContractTests(unittest.TestCase):
@@ -245,6 +273,8 @@ class RunTests(unittest.TestCase):
         for name in ("Перевод.en.md", "Субтитры.ru.srt", "Субтитры.en.srt", "Клип · озвучка en.mp4", "Только голос.en.wav"):
             self.assertIn(name, produced)
             self.assertTrue((materials / name).is_file(), name)
+        with wave.open(str(materials / "Только голос.en.wav"), "rb") as voice:
+            self.assertEqual(voice.getnframes(), 4 * fm.RATE)
         self.assertIn("EN Привет.", (materials / "Субтитры.en.srt").read_text())
         self.assertEqual(self.speakers, ["p1", "p2"])
         # One video only: the subtitles live inside the dubbed file, no separate subtitles mp4.

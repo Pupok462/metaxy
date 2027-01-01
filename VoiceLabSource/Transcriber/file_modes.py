@@ -475,7 +475,7 @@ def trim_silence(samples, threshold=300):
 
 def place(cues, clips, total_ms):
     """Lay clips on a timeline: start at the cue, never overlap, speed up to fit the slot."""
-    track = array.array("h", bytes(2 * int(RATE * total_ms / 1000 + RATE)))
+    track = array.array("h", bytes(2 * round(RATE * total_ms / 1000)))
     cursor, report = 0, []
     starts = [c["start_ms"] for c in cues] + [total_ms]
     for index, cue in enumerate(cues):
@@ -488,7 +488,7 @@ def place(cues, clips, total_ms):
         clip = speed_up(clip, factor)
         begin = max(int(cue["start_ms"] * RATE / 1000), cursor)
         if begin + len(clip) > len(track):
-            track.extend(bytes(2 * (begin + len(clip) - len(track))))
+            track.frombytes(bytes(2 * (begin + len(clip) - len(track))))
         track[begin:begin + len(clip)] = clip
         cursor = begin + len(clip)
         report.append({"id": cue["id"], "speedup": round(factor, 3), "late_ms": round(begin * 1000 / RATE - cue["start_ms"]),
@@ -718,8 +718,9 @@ def mux_subtitles(original, subtitle, target, language, burn, duration_ms=0, rep
 def mix_dub(original, dub_wav, target, original_volume, video):
     """Original sound ducked under the dub; video stream copied when possible."""
     ff = _ffmpeg()
+    # Keep the compressor running after the voice ends, without extending the audible mix.
     graph = (f"[0:a]aresample={RATE},volume={original_volume:.3f}[bg];[1:a]asplit=2[sc][voice];"
-             "[bg][sc]sidechaincompress=threshold=0.02:ratio=8:attack=15:release=350[duck];"
+             "[sc]apad[control];[bg][control]sidechaincompress=threshold=0.02:ratio=8:attack=15:release=350[duck];"
              "[duck][voice]amix=inputs=2:duration=longest:normalize=0[out]")
     base = [ff, "-nostdin", "-y", "-v", "error", "-i", str(original), "-i", str(dub_wav), "-filter_complex", graph]
     if video:
