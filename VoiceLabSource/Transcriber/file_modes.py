@@ -44,6 +44,7 @@ TRANSLATION_PROVIDERS = ("auto", "backend", "none")
 MAX_CUE_CHARS = 84
 MAX_CUE_MS = 7000
 MAX_SPEEDUP = 1.6
+LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]{2,4})?")
 LANGUAGE_NAMES = {
     "ru": "Russian", "en": "English", "de": "German", "fr": "French", "es": "Spanish", "it": "Italian",
     "pt": "Portuguese", "zh": "Chinese (Simplified)", "ja": "Japanese", "ko": "Korean", "tr": "Turkish",
@@ -90,7 +91,7 @@ def validate_job(job):
     target = job.get("target_language", "")
     needs_target = "translate" in modes or "dub" in modes or (
         "subtitles" in modes and (job.get("subtitles") or {}).get("language", "target") != "source")
-    if needs_target and not (isinstance(target, str) and re.fullmatch(r"[a-z]{2,3}(-[A-Za-z]{2,4})?", target)):
+    if needs_target and not (isinstance(target, str) and LANGUAGE_CODE.fullmatch(target)):
         raise FileModeError("Не выбран язык перевода.")
     subtitles = job.get("subtitles") or {}
     if subtitles.get("language", "target") not in ("source", "target", "both") or not isinstance(subtitles.get("burn", False), bool):
@@ -104,11 +105,17 @@ def validate_job(job):
     volume = (job.get("mix") or {}).get("original_volume", 0.2)
     if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not 0 <= volume <= 1:
         raise FileModeError("Некорректная громкость оригинала.")
-    return {"schema_version": 1, "modes": [m for m in MODES if m in modes], "target_language": target,
-            "subtitles": {"language": subtitles.get("language", "target"), "burn": subtitles.get("burn", False)},
-            "translation": dict(translation, provider=translation.get("provider", "auto")),
-            "voice": dict(voice, provider=voice.get("provider", "auto")),
-            "mix": {"original_volume": float(volume)}}
+    validated = {
+        "schema_version": 1, "modes": [m for m in MODES if m in modes], "target_language": target,
+        "subtitles": {"language": subtitles.get("language", "target"), "burn": subtitles.get("burn", False)},
+        "translation": dict(translation, provider=translation.get("provider", "auto")),
+        "voice": dict(voice, provider=voice.get("provider", "auto")),
+        "mix": {"original_volume": float(volume)},
+    }
+    source = job.get("source_language")
+    if isinstance(source, str) and LANGUAGE_CODE.fullmatch(source):
+        validated["source_language"] = source
+    return validated
 
 
 def _sha(data):
@@ -918,7 +925,10 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
 
         if "subtitles" in job["modes"]:
             wanted = {"source": ["source"], "target": ["target"], "both": ["source", "target"]}[job["subtitles"]["language"]]
-            language_of = {"source": manifest.get("incoming_language") or "orig", "target": target}
+            source_language = manifest.get("incoming_language") or "orig"
+            if manifest.get("source") == "manual_import":
+                source_language = job.get("source_language", source_language)
+            language_of = {"source": source_language, "target": target}
             writes_target_captions = "target" in wanted or (video and "dub" in job["modes"])
             source_name_conflicts = (writes_target_captions
                                      and str(language_of["source"]).casefold() == target.casefold())
