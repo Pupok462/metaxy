@@ -541,6 +541,63 @@ class RunTests(unittest.TestCase):
         produced = self.run_job()
         self.assertIn("Клип · субтитры en.mp4", produced)
 
+    def test_manual_import_subtitles_use_selected_source_language(self):
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest["source"] = "manual_import"
+        del manifest["incoming_language"]
+        manifest_path.write_text(json.dumps(manifest))
+        inputs = [manifest_path, self.root / "transcript.json", self.root / "original.mp4", self.root / "file-job.json"]
+        self.job(modes=["subtitles"], source_language="en", target_language="fr",
+                 subtitles={"language": "source"})
+        originals = [path.read_bytes() for path in inputs]
+
+        video_name = "Клип · субтитры en.mp4"
+        self.assertCountEqual(self.run_job(), ["Субтитры.en.srt", "Субтитры.en.vtt", video_name])
+        video = self.root / "Материалы" / video_name
+        probe = subprocess.run(
+            [fm._ffmpeg(), "-hide_banner", "-nostdin", "-i", str(video),
+             "-map", "0:s:0", "-c:s", "copy", "-f", "null", "-"],
+            check=True, capture_output=True, encoding="utf-8", errors="replace",
+        )
+        self.assertIn("(eng): Subtitle: mov_text", probe.stderr.split("Output #0", 1)[0])
+        self.assertEqual(self.calls, [])
+        self.assertEqual([path.read_bytes() for path in inputs], originals)
+
+    def test_subtitle_source_language_fallbacks(self):
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        for source, incoming_language, job_options, expected in (
+            ("manual_import", None, {}, "orig"),
+            ("manual_import", "de", {"source_language": "auto"}, "de"),
+            ("manual_import", "fr", {"source_language": "../en"}, "fr"),
+            ("manual_import", "ja", {"source_language": True}, "ja"),
+            ("recording", "ru", {"source_language": "en"}, "ru"),
+        ):
+            with self.subTest(source=source, source_language=job_options.get("source_language")):
+                manifest.update(source=source, incoming_language=incoming_language)
+                manifest_path.write_text(json.dumps(manifest))
+                self.job(modes=["subtitles"], subtitles={"language": "source"}, **job_options)
+                self.assertIn(f"Субтитры.{expected}.srt", self.run_job())
+
+    def test_manual_import_subtitles_keep_both_files_for_the_same_language(self):
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest["source"] = "manual_import"
+        del manifest["incoming_language"]
+        manifest_path.write_text(json.dumps(manifest))
+        self.job(modes=["subtitles"], source_language="en", target_language="en",
+                 subtitles={"language": "both"})
+        produced = self.run_job()
+        materials = self.root / "Материалы"
+        for extension in ("srt", "vtt"):
+            source = f"Субтитры.en.оригинал.{extension}"
+            target = f"Субтитры.en.{extension}"
+            self.assertIn(source, produced)
+            self.assertIn(target, produced)
+            self.assertNotIn("EN Привет.", (materials / source).read_text())
+            self.assertIn("EN Привет.", (materials / target).read_text())
+
     def test_selectable_subtitle_languages_are_tagged_in_mp4(self):
         for language, code in (("th", "tha"), ("vi", "vie"), ("id", "ind")):
             with self.subTest(language=language):
