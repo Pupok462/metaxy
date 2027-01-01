@@ -332,7 +332,43 @@ class RunTests(unittest.TestCase):
                 with self.assertRaisesRegex(fm.FileModeError, "изменился"):
                     fm.run(self.root, translate=self.translate, emit=change_input,
                            processor_config=self._backend_config())
-                self.assertFalse((self.root / "Материалы/.file-modes.json").exists())
+                self.assertEqual(list((self.root / "Материалы").iterdir()), [])
+
+    def test_rejected_rerender_keeps_previous_exports(self):
+        self.job(modes=["translate", "subtitles", "dub"], target_language="en",
+                 subtitles={"language": "both"})
+        self.run_job()
+        materials = self.root / "Материалы"
+        before = {path.name: path.read_bytes() for path in materials.iterdir()}
+        transcript = self.root / "transcript.json"
+
+        def edit_text(text):
+            content = json.loads(transcript.read_text())
+            content["segments"][0]["text"] = text
+            transcript.write_text(json.dumps(content, ensure_ascii=False))
+
+        edit_text("Промежуточный текст.")
+
+        def change_input(stage, fraction):
+            if stage == "file:dub" and fraction == 1.0:
+                edit_text("Последнее исправление.")
+
+        with self.assertRaisesRegex(fm.FileModeError, "изменился"):
+            fm.run(self.root, translate=self.translate, synthesizer=self.synthesizer,
+                   emit=change_input, processor_config=self._backend_config())
+        self.assertCountEqual((path.name for path in materials.iterdir()), before)
+        for name, content in before.items():
+            self.assertTrue((materials / name).read_bytes() == content, name)
+
+        produced = self.run_job()
+        translated = (materials / "Перевод.en.md").read_text()
+        self.assertIn("Последнее исправление.", translated)
+        self.assertIn("Клип · озвучка en (2).mp4", produced)
+        report = json.loads((materials / ".file-modes.json").read_text())
+        self.assertEqual(report["files"], produced)
+        self.assertEqual(report["transcript_sha256"], fm._sha(transcript.read_bytes()))
+        self.assertTrue(all((materials / name).is_file() for name in produced))
+        self.assertEqual(list(materials.glob(".file-modes-*/")), [])
 
     def test_translation_prompt_change_invalidates_cache(self):
         self.job(modes=["translate"], target_language="en")
