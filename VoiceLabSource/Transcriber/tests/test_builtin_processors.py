@@ -172,6 +172,34 @@ class BuiltinTests(unittest.TestCase):
         self.assertIn('\n\n[', text)
         self.assertEqual(self.path.read_bytes(), self.before)
 
+    def test_compact_export_preserves_han_and_kana_spacing(self):
+        from meeting_exports import publish
+
+        for left, right, expected in (
+            ("字幕同", "步。", "字幕同步。"),
+            ("今日は晴", "れ。", "今日は晴れ。"),
+            ("음성", "재생.", "음성 재생."),
+            ("One.", "Two.", "One. Two."),
+            ("Metaxy", "字幕。", "Metaxy 字幕。"),
+            ("晴れ。", "明日は雨。", "晴れ。 明日は雨。"),
+        ):
+            with self.subTest(left=left, right=right):
+                self.raw["segments"] = [
+                    dict(id="a", start_ms=100, end_ms=400, speaker_id="self",
+                         track="outgoing-original", text=left),
+                    dict(id="b", start_ms=600, end_ms=1100, speaker_id="self",
+                         track="outgoing-original", text=right),
+                ]
+                self.path.write_text(json.dumps(self.raw, ensure_ascii=False), encoding="utf-8")
+                before = self.path.read_bytes()
+
+                publish(self.session, [])
+
+                self.assertEqual(self.path.read_bytes(), before)
+                text = (self.session / "Материалы" / "Транскрипт.md").read_text(encoding="utf-8")
+                turns = [line for line in text.splitlines() if line.startswith("[")]
+                self.assertEqual(turns, [f"[00:00–00:02] **self**: {expected}"])
+
     def test_compact_export_keeps_uncertain_fragment_separate(self):
         from meeting_exports import publish
         self.raw['segments'] = [dict(id=str(i), start_ms=i*500, end_ms=(i+1)*500,

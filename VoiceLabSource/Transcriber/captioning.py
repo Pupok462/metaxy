@@ -14,6 +14,13 @@ VERSION = "captions-1"
 MAX_WORDS = 6
 MAX_PHRASE_MS = 2600
 PAUSE_MS = 450
+HAN_OR_KANA_BOUNDARY = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]{2}")
+
+
+def fragment_separator(left, right):
+    """Join adjacent Han or kana fragments without inserting a space."""
+    boundary = left[-1:] + right[:1]
+    return "" if HAN_OR_KANA_BOUNDARY.fullmatch(boundary) else " "
 
 
 def _canonical_casefold(text):

@@ -75,7 +75,7 @@ def group_turns(segments, *, separate_ids=()):
                 and max(segment['end_ms'], turns[-1]['end_ms']) - turns[-1]['start_ms'] <= TURN_MAX_MS):
             turn = turns[-1]
             turn['end_ms'] = max(turn['end_ms'], segment['end_ms'])
-            turn['text'] += ' ' + segment['text']
+            turn['text'] += captioning.fragment_separator(turn['text'], segment['text']) + segment['text']
             turn['segment_ids'].append(segment['id'])
         else:
             turns.append(dict(start_ms=segment['start_ms'], end_ms=segment['end_ms'],
