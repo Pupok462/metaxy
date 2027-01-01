@@ -131,9 +131,11 @@ def load_segments(folder, *, raw=None):
     texts = {}
     try:
         status = json.loads((folder / "processors/clean/status.json").read_bytes())
-        if status.get("status") == "complete" and status.get("run_id") and status.get("transcript_version") == _sha(raw):
+        hashes = status.get("output_sha256") if isinstance(status, dict) else None
+        if (isinstance(hashes, dict) and status.get("status") == "complete"
+                and status.get("run_id") and status.get("transcript_version") == _sha(raw)):
             data = (folder / "processors/clean" / status["run_id"] / "clean.json").read_bytes()
-            if status.get("output_sha256", {}).get("clean.json") == _sha(data):
+            if hashes.get("clean.json") == _sha(data):
                 texts = {s["id"]: s["text"] for s in json.loads(data)["segments"]}
     except (OSError, ValueError, KeyError, TypeError):
         texts = {}

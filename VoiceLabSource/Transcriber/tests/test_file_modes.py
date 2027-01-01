@@ -832,6 +832,55 @@ class RunTests(unittest.TestCase):
             self.run_job()
         self.assertFalse((self.root / "Материалы" / "Клип · озвучка en.mp4").exists())
 
+    def test_source_subtitles_ignore_malformed_clean_status(self):
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest["original_import"] = {"file": "incoming-original.wav", "name": "Голосовое.wav"}
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        self.job(modes=["subtitles"], subtitles={"language": "source"})
+
+        clean_root = self.root / "processors" / "clean"
+        run = clean_root / "r1"
+        run.mkdir(parents=True)
+        clean_output = run / "clean.json"
+        raw_text = "Как дела?"
+        clean_text = "Здравствуйте!"
+        transcript_path = self.root / "transcript.json"
+        transcript = json.loads(transcript_path.read_bytes())
+        transcript["segments"][0]["text"] = raw_text
+        transcript_path.write_text(json.dumps(transcript), encoding="utf-8")
+        clean_output.write_text(
+            json.dumps({"segments": [{"id": "incoming-original-1", "text": clean_text}]}),
+            encoding="utf-8",
+        )
+        valid = {
+            "status": "complete",
+            "run_id": "r1",
+            "transcript_version": fm._sha(transcript_path.read_bytes()),
+            "output_sha256": {"clean.json": fm._sha(clean_output.read_bytes())},
+        }
+        materials = self.root / "Материалы"
+        for label, saved, expected in (
+            ("valid", valid, clean_text),
+            ("stale-transcript", dict(valid, transcript_version="stale"), raw_text),
+            ("wrong-digest", dict(valid, output_sha256={"clean.json": "wrong"}), raw_text),
+            ("root-array", [], raw_text),
+            ("null-hashes", dict(valid, output_sha256=None), raw_text),
+        ):
+            with self.subTest(status=label):
+                (clean_root / "status.json").write_text(json.dumps(saved), encoding="utf-8")
+                self.assertFalse(materials.exists())
+                produced = self.run_job()
+                archived = materials.rename(self.root / label)
+                self.assertCountEqual(produced, ["Субтитры.ru.srt", "Субтитры.ru.vtt"])
+                srt = (archived / "Субтитры.ru.srt").read_text(encoding="utf-8")
+                vtt = (archived / "Субтитры.ru.vtt").read_text(encoding="utf-8")
+                self.assertIn(f"00:00:00,100 --> 00:00:01,800\n{expected}\n", srt)
+                self.assertIn(f"00:00:00.100 --> 00:00:01.800\n{expected}\n", vtt)
+                other = raw_text if expected == clean_text else clean_text
+                self.assertNotIn(other, srt)
+                self.assertNotIn(other, vtt)
+
     def test_audio_only_dub_and_source_subtitles(self):
         manifest = json.loads((self.root / "manifest.json").read_text())
         manifest["original_import"] = {"file": "incoming-original.wav", "name": "Голосовое.ogg"}
