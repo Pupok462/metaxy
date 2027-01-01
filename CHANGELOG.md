@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tag Thai, Vietnamese, and Indonesian subtitles with their language in MP4 exports.
 - Preserve literal transcript text in WebVTT subtitle exports.
 - Show failed offline assertions when a self-test blocks installer packaging.
 - Avoid inserting spaces between Han or kana characters when rejoining transcript fragments for file exports.

@@ -484,6 +484,22 @@ class RunTests(unittest.TestCase):
         produced = self.run_job()
         self.assertIn("Клип · субтитры en.mp4", produced)
 
+    def test_selectable_subtitle_languages_are_tagged_in_mp4(self):
+        for language, code in (("th", "tha"), ("vi", "vie"), ("id", "ind")):
+            with self.subTest(language=language):
+                self.job(modes=["translate", "subtitles"], target_language=language,
+                         subtitles={"language": "target"})
+                filename = f"Клип · субтитры {language}.mp4"
+                self.assertIn(filename, self.run_job())
+                video = self.root / "Материалы" / filename
+                probe = subprocess.run(
+                    [fm._ffmpeg(), "-hide_banner", "-nostdin", "-i", str(video),
+                     "-map", "0:s:0", "-c:s", "copy", "-f", "null", "-"],
+                    check=True, capture_output=True, encoding="utf-8", errors="replace",
+                )
+                input_info = probe.stderr.split("Output #0", 1)[0]
+                self.assertIn(f"({code}): Subtitle: mov_text", input_info)
+
     def test_same_language_captions_keep_both_source_and_target(self):
         self.job(modes=["subtitles"], target_language="ru", subtitles={"language": "both"})
         produced = self.run_job()
