@@ -43,6 +43,7 @@ TRANSLATION_PROVIDERS = ("auto", "backend", "none")
 MAX_CUE_CHARS = 84
 MAX_CUE_MS = 7000
 MAX_SPEEDUP = 1.6
+HAN_OR_KANA_BOUNDARY = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]{2}")
 LANGUAGE_NAMES = {
     "ru": "Russian", "en": "English", "de": "German", "fr": "French", "es": "Spanish", "it": "Italian",
     "pt": "Portuguese", "zh": "Chinese (Simplified)", "ja": "Japanese", "ko": "Korean", "tr": "Turkish",
@@ -153,7 +154,19 @@ def join_sentences(segments, gap_ms=1500):
         if (previous and previous["speaker_id"] == segment["speaker_id"]
                 and segment["start_ms"] - previous["end_ms"] <= gap_ms
                 and not re.search(r"[.!?…»\"]$", previous["text"])):
-            previous["text"] += " " + segment["text"]
+            boundary = previous["text"][-1:] + segment["text"][:1]
+            cue_text = previous.get("cue_text", previous["text"])
+            separator = cue_separator = " "
+            if HAN_OR_KANA_BOUNDARY.fullmatch(boundary):
+                separator = ""
+                left_token = cue_text.rsplit(maxsplit=1)[-1]
+                right_token = segment["text"].split(maxsplit=1)[0]
+                if len(left_token) + len(right_token) <= MAX_CUE_CHARS:
+                    cue_separator = ""
+            # Source captions use clean text; cue construction can still split long joins.
+            if "cue_text" in previous or cue_separator != separator:
+                previous["cue_text"] = cue_text + cue_separator + segment["text"]
+            previous["text"] += separator + segment["text"]
             previous["end_ms"] = max(previous["end_ms"], segment["end_ms"])
             previous["spans"] = previous["spans"] + segment["spans"]
             previous["words"] = previous.get("words", []) + segment.get("words", [])
@@ -201,7 +214,7 @@ def _voiced_timeline(segment):
 def make_cues(segments):
     cues = []
     for segment in segments:
-        pieces = _pieces(segment["text"])
+        pieces = _pieces(segment.get("cue_text", segment["text"]))
         weights = [len(p) + 1 for p in pieces]
         total = float(sum(weights)) or 1.0
         at, done = _voiced_timeline(segment), 0.0

@@ -85,6 +85,66 @@ class SpeechHTTPTests(unittest.TestCase):
 
 
 class CueTests(unittest.TestCase):
+    def test_join_sentences_uses_spacing_at_the_chunk_boundary(self):
+        for first, second, expected in (
+            ("今天", "晴天", "今天晴天"),
+            ("今日", "は晴れ。", "今日は晴れ。"),
+            ("コン", "ピュータ", "コンピュータ"),
+            ("Meet", "東京", "Meet 東京"),
+            ("東京", "Meet", "東京 Meet"),
+            ("내일", "만나요", "내일 만나요"),
+        ):
+            with self.subTest(first=first, second=second):
+                segments = [
+                    {"speaker_id": "p1", "start_ms": 100, "end_ms": 1000, "text": first,
+                     "spans": [], "words": [{"text": first, "start_ms": 100, "end_ms": 1000}]},
+                    {"speaker_id": "p1", "start_ms": 1100, "end_ms": 1800, "text": second,
+                     "spans": [], "words": [{"text": second, "start_ms": 1100, "end_ms": 1800}]},
+                ]
+                joined, = fm.join_sentences(segments)
+                self.assertEqual(joined["text"], expected)
+                self.assertEqual((joined["start_ms"], joined["end_ms"]), (100, 1800))
+                self.assertEqual(joined["spans"], [(100, 1000), (1100, 1800)])
+                self.assertEqual(joined["words"], segments[0]["words"] + segments[1]["words"])
+
+    def test_unspaced_joins_keep_long_cues_splittable(self):
+        chunk = "今日は晴れていて風が穏やかです"
+        for prefix in ("", "Metaxy "):
+            with self.subTest(prefix=prefix):
+                suffix = " Meet" if prefix else ""
+                fragments = [prefix + chunk] + [chunk] * 12 + ([suffix.strip()] if suffix else [])
+                segments = [
+                    {"id": f"s-{i}", "speaker_id": "p1", "start_ms": i * 1500, "end_ms": (i + 1) * 1500,
+                     "text": text, "spans": []}
+                    for i, text in enumerate(fragments)
+                ]
+                joined, = fm.join_sentences(segments)
+                self.assertEqual(joined["spans"], [(s["start_ms"], s["end_ms"]) for s in segments])
+                source, _ = fm.captioning.make_phrases([joined])
+                self.assertEqual("".join(phrase["text"] for phrase in source), prefix + chunk * 13 + suffix)
+                cues = fm.make_cues([joined])
+                self.assertEqual([cue["text"] for cue in cues], [prefix + chunk * 5, chunk * 5, chunk * 3 + suffix])
+                self.assertTrue(all(len(cue["text"]) <= fm.MAX_CUE_CHARS for cue in cues))
+                self.assertEqual((cues[0]["start_ms"], cues[-1]["end_ms"]), (0, len(fragments) * 1500))
+                self.assertTrue(all(a["end_ms"] <= b["start_ms"] for a, b in zip(cues, cues[1:])))
+
+    def test_unspaced_join_measures_only_the_boundary_tokens(self):
+        for prefix in ("", "Metaxy "):
+            for extra in (0, 1):
+                with self.subTest(prefix=prefix, extra=extra):
+                    first = prefix + "日" * 42
+                    second = "本" * (42 + extra)
+                    segments = [
+                        {"speaker_id": "p1", "start_ms": 0, "end_ms": 1000, "text": first, "spans": []},
+                        {"speaker_id": "p1", "start_ms": 1000, "end_ms": 2000, "text": second, "spans": []},
+                    ]
+                    joined, = fm.join_sentences(segments)
+                    self.assertEqual(joined["text"], first + second)
+                    if extra:
+                        self.assertEqual(joined["cue_text"], first + " " + second)
+                    else:
+                        self.assertNotIn("cue_text", joined)
+
     def test_long_segment_splits_by_voiced_spans(self):
         text = "Первое предложение довольно короткое. " + "Второе предложение заметно длиннее и содержит много слов подряд, " * 3 + "конец."
         segment = {"id": "s-1", "start_ms": 0, "end_ms": 60000, "speaker_id": "a", "text": text,
@@ -265,6 +325,23 @@ class RunTests(unittest.TestCase):
     def test_no_job_is_a_noop(self):
         self.assertIsNone(fm.run(self.root))
         self.assertFalse((self.root / "Материалы").exists())
+
+    def test_japanese_source_subtitles(self):
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["incoming_language"] = "ja"
+        manifest_path.write_text(json.dumps(manifest))
+        transcript_path = self.root / "transcript.json"
+        transcript = json.loads(transcript_path.read_text())
+        transcript["segments"] = [
+            {"id": "incoming-original-1", "start_ms": 100, "end_ms": 1000, "speaker_id": "p1", "text": "今日"},
+            {"id": "incoming-original-2", "start_ms": 1000, "end_ms": 1800, "speaker_id": "p1", "text": "は晴れ。"},
+        ]
+        transcript_path.write_text(json.dumps(transcript, ensure_ascii=False))
+        self.job(modes=["subtitles"], subtitles={"language": "source"})
+        self.run_job()
+        srt = (self.root / "Материалы" / "Субтитры.ja.srt").read_text()
+        self.assertEqual(srt, "1\n00:00:00,100 --> 00:00:01,800\n今日は晴れ。\n")
 
     def test_video_subtitles_and_dub(self):
         self.job(modes=["translate", "subtitles", "dub"], target_language="en", subtitles={"language": "both"})
