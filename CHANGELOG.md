@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve literal transcript text in WebVTT subtitle exports.
 - Show failed offline assertions when a self-test blocks installer packaging.
 - Avoid inserting spaces between Han or kana characters when rejoining transcript fragments for file exports.
 - Keep original and translated subtitles when a file export writes both in the same language.

@@ -162,6 +162,18 @@ class CueTests(unittest.TestCase):
         self.assertEqual(fm.srt(cues, {"x": "Привет"}), "1\n01:02:03,004 --> 01:02:04,500\nПривет\n")
         self.assertTrue(fm.vtt(cues, {"x": "Привет"}).startswith("WEBVTT\n\n01:02:03.004 --> 01:02:04.500\nПривет"))
 
+    def test_webvtt_escapes_literal_caption_text(self):
+        cues = [{"id": "x", "start_ms": 0, "end_ms": 1200}]
+        text = '<i>word</i> &amp; & -->\n«Привет», "мир"'
+        texts = {"x": text}
+        self.assertEqual(
+            fm.vtt(cues, texts),
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.200\n"
+            '&lt;i&gt;word&lt;/i&gt; &amp;amp; &amp; --&gt;\n«Привет», "мир"\n',
+        )
+        self.assertEqual(texts, {"x": text})
+        self.assertEqual(fm.srt(cues, texts), f"1\n00:00:00,000 --> 00:00:01,200\n{text}\n")
+
     def test_translated_captions_preserve_source_gaps_but_dub_uses_placed_clock(self):
         import captioning
         segment = {"id": "s-1", "start_ms": 0, "end_ms": 6000, "speaker_id": "a", "text": "Один два три четыре пять шесть",
