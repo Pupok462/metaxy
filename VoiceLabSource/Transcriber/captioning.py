@@ -16,8 +16,23 @@ MAX_PHRASE_MS = 2600
 PAUSE_MS = 450
 
 
-def letters(text):
-    return re.sub(r"[\W_]+", "", text.casefold())
+def _canonical_casefold(text):
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold())
+
+
+def letters(text, *, canonical=False):
+    folded = _canonical_casefold(text) if canonical else text.casefold()
+    return re.sub(r"[\W_]+", "", folded)
+
+
+def _canonical_spelling(text):
+    """Keep combining marks attached to letters or digits when comparing complete text."""
+    spelling, in_word = [], False
+    for character in _canonical_casefold(text):
+        in_word = character.isalnum() or (in_word and unicodedata.category(character).startswith("M"))
+        if in_word:
+            spelling.append(character)
+    return "".join(spelling)
 
 
 def _display_tokens(text):
@@ -40,23 +55,39 @@ def match_words(text, words, start_ms, end_ms, *, include_separators=False):
     """
     if not isinstance(words, list) or not words:
         return None
-    evidence, position, previous = [], 0, start_ms
+    previous = start_ms
     for word in words:
         if not isinstance(word, dict) or not isinstance(word.get("text"), str):
             return None
         a, b = word.get("start_ms"), word.get("end_ms")
         if not number(a) or not number(b) or not start_ms <= a <= b <= end_ms or a < previous:
             return None
-        spelling = letters(word["text"])
-        if spelling:
-            evidence.append((position, position + len(spelling), a, b))
-            position += len(spelling)
         previous = b
-    if not evidence or "".join(letters(w["text"]) for w in words) != letters(text):
+
+    # Compare complete spellings before tokenization can separate an accent from its base.
+    recognized = "".join(word["text"] for word in words)
+    if _canonical_spelling(recognized) != _canonical_spelling(text):
         return None
+
+    # Use the same spelling for both sets of offsets. Composition can cross a token
+    # boundary; in that case preserve any alignment supported by the original offsets.
+    display_tokens = list(_display_tokens(text))
+    for canonical in (True, False):
+        recognized_spellings = [letters(word["text"], canonical=canonical) for word in words]
+        display_spellings = [letters(token, canonical=canonical) for token, _ in display_tokens]
+        if "".join(recognized_spellings) == "".join(display_spellings):
+            break
+    else:
+        return None
+
+    evidence, position = [], 0
+    for word, spelling in zip(words, recognized_spellings):
+        if spelling:
+            evidence.append((position, position + len(spelling), word["start_ms"], word["end_ms"]))
+            position += len(spelling)
     out, position = [], 0
-    for token, separator in _display_tokens(text):
-        length = len(letters(token))
+    for (token, separator), spelling in zip(display_tokens, display_spellings):
+        length = len(spelling)
         covered = [w for w in evidence if w[0] < position + length and w[1] > position]
         position += length
         if not covered:
