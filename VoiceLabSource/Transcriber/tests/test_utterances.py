@@ -33,6 +33,43 @@ class UtteranceTests(unittest.TestCase):
         self.assertEqual([(r['start_ms'],r['end_ms']) for r in result],[(0,700),(5000,5700)])
         self.assertEqual(result[1]['timing_spans'][0]['sample_start'],16800)
 
+    def test_split_preserves_source_spacing_and_word_clocks(self):
+        cases = [
+            (('字幕同步。', '测试成功。'),
+             (list('字幕同步。'), list('测试成功。'))),
+            (('音声Hello world を再生。', '字幕を表示。'),
+             (['音', '声', 'Hello', ' world', ' を', '再', '生', '。'],
+              [' 字', '幕', 'を', '表', '示', '。'])),
+            (('음성 재생.', '자막 표시.'),
+             (['음', '성', ' 재', '생', '.'], [' 자', '막', ' 표', '시', '.'])),
+        ]
+        for expected_texts, tokens_by_group in cases:
+            with self.subTest(text=expected_texts[0]):
+                word_groups = [
+                    [dict(text=token, start_ms=offset + index * 200,
+                          end_ms=offset + index * 200 + 150)
+                     for index, token in enumerate(tokens)]
+                    for offset, tokens in zip((100, 3100), tokens_by_group)
+                ]
+                words = [word for group in word_groups for word in group]
+                source_text = ''.join(word['text'] for word in words)
+                source = dict(id='own-1', start_ms=0, end_ms=5000, words=words,
+                              text_raw=source_text, text=source_text)
+                before = copy.deepcopy(source)
+
+                result = split(source)
+
+                self.assertEqual(source, before)
+                self.assertEqual([row['text_raw'] for row in result], list(expected_texts))
+                self.assertEqual([row['text'] for row in result], list(expected_texts))
+                for row, group in zip(result, word_groups):
+                    expected_words = [dict(word, text=word['text'].lstrip(' '))
+                                      for word in group[:-1]]
+                    expected_words[-1]['text'] += group[-1]['text']
+                    self.assertEqual(row['words'], expected_words)
+                    self.assertEqual((row['start_ms'], row['end_ms']),
+                                     (expected_words[0]['start_ms'], expected_words[-1]['end_ms']))
+
     def test_no_invented_timing_when_words_missing_or_wrong(self):
         row=self.row([0,30000]);row.pop('words')
         self.assertEqual(split(row),[row])
