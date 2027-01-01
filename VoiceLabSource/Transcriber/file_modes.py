@@ -200,13 +200,19 @@ def _pieces(text):
 def _voiced_timeline(segment):
     """Map a fraction of the text to wall time through the voiced spans."""
     spans = sorted(segment["spans"]) or [(segment["start_ms"], segment["end_ms"])]
-    total = sum(max(0.0, b - a) for a, b in spans) or 1.0
-    def at(fraction):
+    duration = sum(max(0.0, b - a) for a, b in spans)
+    total = duration or 1.0
+
+    def at(fraction, *, cue_start=False):
         goal, used = fraction * total, 0.0
         for a, b in spans:
             length = max(0.0, b - a)
-            if used + length >= goal:
-                return a + (goal - used)
+            boundary = (used + length) / total
+            if fraction < boundary:
+                return a + min(length, max(0.0, goal - used))
+            # At a pause, a cue ends before the gap and the next starts after it.
+            if fraction == boundary and (not cue_start or not duration):
+                return a + length
             used += length
         return spans[-1][1]
     return at
@@ -221,7 +227,8 @@ def make_cues(segments):
         at, done = _voiced_timeline(segment), 0.0
         groups = []
         for piece, weight in zip(pieces, weights):
-            start, end = at(done / total), at((done + weight) / total)
+            start = at(done / total, cue_start=True)
+            end = at((done + weight) / total)
             done += weight
             # Merge short neighbours so cues stay readable.
             if groups and len(groups[-1]["text"]) + len(piece) + 1 <= MAX_CUE_CHARS and end - groups[-1]["start_ms"] <= MAX_CUE_MS:
