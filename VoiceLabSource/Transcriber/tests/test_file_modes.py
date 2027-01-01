@@ -157,6 +157,28 @@ class CueTests(unittest.TestCase):
         self.assertEqual(" ".join(c["text"] for c in cues).split(), text.split())
         self.assertTrue(all(a["end_ms"] <= b["start_ms"] for a, b in zip(cues, cues[1:])))
 
+    def test_cue_start_skips_pause_at_span_boundary(self):
+        equal_text = ("Synthetic sentence ending with the first marker A. "
+                      "Synthetic sentence ending with the first marker B.")
+        unequal_text = ("This first sentence marks the first cue. "
+                        "The second sentence starts after a pause in the recording.")
+        cases = [
+            ("gap", equal_text, [(100, 1100), (2600, 3600)]),
+            ("contiguous", equal_text, [(100, 1100), (1100, 2100)]),
+            # The first piece weighs 41/100; multiplying by 2400 rounds below 984.
+            ("fractional boundary", unequal_text, [(100, 1084), (1800, 1800), (2600, 4016)]),
+        ]
+        for label, text, spans in cases:
+            with self.subTest(label=label):
+                first, second = spans[0], spans[-1]
+                segment = {"id": "s-1", "start_ms": first[0], "end_ms": second[1], "speaker_id": "a",
+                           "text": text, "spans": spans}
+                cues = fm.make_cues([segment])
+                self.assertEqual([(cue["start_ms"], cue["end_ms"]) for cue in cues], [first, second])
+                clips = {cue["id"]: tone(0.25) for cue in cues}
+                _, placement = fm.place(cues, clips, second[1])
+                self.assertEqual([clip["start_ms"] for clip in placement], [first[0], second[0]])
+
     def test_srt_and_vtt_format(self):
         cues = [{"id": "x", "start_ms": 3723004, "end_ms": 3724500, "speaker_id": "a", "text": "hi"}]
         self.assertEqual(fm.srt(cues, {"x": "Привет"}), "1\n01:02:03,004 --> 01:02:04,500\nПривет\n")
