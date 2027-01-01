@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Export audio subtitles even when the file title contains `Video:`.
+
 ## 0.15.2 (147) — local candidate, 2026-12-22
 
 - Keep startup and background meeting detection quiet. Offer explicit Keychain unlock and stop credential fallback after denied access.

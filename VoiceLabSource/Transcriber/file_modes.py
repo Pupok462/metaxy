@@ -636,9 +636,11 @@ def speaker_references(folder, manifest, segments, work, limit_ms=12000):
 # ------------------------------------------------------------------- video
 
 def has_video(path):
-    probe = subprocess.run([_ffmpeg(), "-hide_banner", "-nostdin", "-i", str(path)],
-                           capture_output=True, text=True, errors="replace", timeout=60)
-    return any("Video:" in line and "attached pic" not in line for line in probe.stderr.splitlines())
+    # Uppercase V excludes cover art and thumbnail streams.
+    probe = subprocess.run([_ffmpeg(), "-nostdin", "-v", "error", "-i", str(path), "-map", "0:V:0",
+                            "-c:v", "copy", "-frames:v", "1", "-f", "null", "-"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    return probe.returncode == 0
 
 
 # Use the same square-pixel canvas for ASS layout and encoding. The source
