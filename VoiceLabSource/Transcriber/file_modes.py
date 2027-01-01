@@ -22,6 +22,7 @@ import asyncio
 import hashlib
 from html import escape
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -729,6 +730,39 @@ def _burn_video(args, cwd, duration_ms, report):
                 proc.kill()
 
 
+def video_audio_start_ms(original, *, all_audio):
+    """Place sample zero of the imported WAV on the video export clock."""
+    audio_map = "0:a" if all_audio else "0:a:0"
+    # Keep the exported streams in the probe so FFmpeg uses their shared clock.
+    # Decode just the first audio frame, which is where the imported WAV starts.
+    error = "Не удалось определить начало звука в видео."
+    try:
+        probe = subprocess.run([_ffmpeg(), "-hide_banner", "-nostdin", "-nostats", "-v", "info",
+                                "-i", str(original), "-map", "0:V:0", "-map", audio_map,
+                                "-c:v", "copy", "-c:a", "copy", "-c:a:0", "pcm_s16le", "-frames:a:0", "1",
+                                "-filter:a:0", "ashowinfo", "-shortest", "-f", "null", "-"],
+                               capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise FileModeError(error) from None
+    if probe.returncode:
+        stream = audio_map.encode()
+        failed_map = b"Failed to set value '" + stream + b"' for option 'map'"
+        named_map_missing = b"Stream map '" + stream + b"' matches no streams." in probe.stderr.splitlines()
+        unnamed_map_missing = b"Stream map '' matches no streams." in probe.stderr and failed_map in probe.stderr
+        if named_map_missing or unnamed_map_missing:
+            return 0
+        raise FileModeError(error)
+    first_frame = re.search(rb"^\[Parsed_ashowinfo_\d+ [^\n]*\] n:\s*0\b[^\n]*\bpts_time:(\S+)",
+                            probe.stderr, re.MULTILINE)
+    try:
+        start = float(first_frame[1]) if first_frame else math.nan
+    except ValueError:
+        raise FileModeError(error) from None
+    if not math.isfinite(start):
+        raise FileModeError(error)
+    return round(max(0, start) * 1000)
+
+
 def mux_subtitles(original, subtitle, target, language, burn, duration_ms=0, report=lambda _: None):
     ff = _ffmpeg()
     if burn:
@@ -753,11 +787,15 @@ def mux_subtitles(original, subtitle, target, language, burn, duration_ms=0, rep
             base + ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-c:a", "aac", str(target)])
 
 
-def mix_dub(original, dub_wav, target, original_volume, video):
+def mix_dub(original, dub_wav, target, original_volume, video, *, offset_ms=0):
     """Original sound ducked under the dub; video stream copied when possible."""
     ff = _ffmpeg()
+    # Preserve the delay that the audio filters would otherwise skip before the first frame.
+    background_clock = ":first_pts=0" if offset_ms else ""
+    voice_delay = f"adelay={offset_ms}:all=1," if offset_ms else ""
     # Keep the compressor running after the voice ends, without extending the audible mix.
-    graph = (f"[0:a]aresample={RATE},volume={original_volume:.3f}[bg];[1:a]asplit=2[sc][voice];"
+    graph = (f"[0:a]aresample={RATE}{background_clock},volume={original_volume:.3f}[bg];"
+             f"[1:a]{voice_delay}asplit=2[sc][voice];"
              "[sc]apad[control];[bg][control]sidechaincompress=threshold=0.02:ratio=8:attack=15:release=350[duck];"
              "[duck][voice]amix=inputs=2:duration=longest:normalize=0[out]")
     base = [ff, "-nostdin", "-y", "-v", "error", "-i", str(original), "-i", str(dub_wav), "-filter_complex", graph]
@@ -809,11 +847,16 @@ def align_dub(segments, audio, language, work, aligner):
         return "unavailable"  # Subtitles still use actual clip boundaries.
 
 
-def write_captions(materials, segments, language, size, burn, produced, *, distinguish_original=False):
+def write_captions(materials, segments, language, size, burn, produced, *, distinguish_original=False, offset_ms=0):
     stem = f"Субтитры.{language}"
     if distinguish_original:
         stem += ".оригинал"
     phrases, counts = captioning.make_phrases(segments, *size)
+    if offset_ms:
+        for phrase in phrases:
+            for item in (phrase, *phrase["words"]):
+                item["start_ms"] += offset_ms
+                item["end_ms"] += offset_ms
     texts = {p["id"]: captioning.plain_text(p) for p in phrases}
     for extension, render in (("srt", srt), ("vtt", vtt)):
         name = f"{stem}.{extension}"
@@ -885,6 +928,10 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
     try:
         video = bool(needs_media and original and has_video(original))
         size = video_size(original) if video else (1080, 1920)
+        offset_ms = 0
+        if video and manifest.get("source") == "manual_import":
+            all_audio = "dub" not in job["modes"] and not job["subtitles"]["burn"]
+            offset_ms = video_audio_start_ms(original, all_audio=all_audio)
     except FileNotFoundError:
         raise FileModeError("Для этой обработки нужен FFmpeg. Установи его отдельно и добавь в PATH.") from None
     materials = folder / "Материалы"
@@ -950,7 +997,7 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
                 caption_rows = segments if which == "source" else caption_segments(cues, translated)
                 subtitle_paths[which], report["captions"][which] = write_captions(
                     staged, caption_rows, language_of[which], size, job["subtitles"]["burn"], produced,
-                    distinguish_original=which == "source" and source_name_conflicts)
+                    distinguish_original=which == "source" and source_name_conflicts, offset_ms=offset_ms)
             if video and "dub" not in job["modes"]:
                 # With "dub" the subtitles ride inside the dubbed video instead of a second mp4.
                 emit("file:subtitles", 0.05)
@@ -985,7 +1032,7 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
                 extension = "mp4" if video else "m4a"
                 name = f"{stem} · озвучка {target}.{extension}"
                 out = Path(work) / ("out." + extension)
-                mix_dub(source_audio, dub, out, job["mix"]["original_volume"], video)
+                mix_dub(source_audio, dub, out, job["mix"]["original_volume"], video, offset_ms=offset_ms)
                 subtitles_state = None
                 if video:
                     emit("file:dub", 0.9)
@@ -994,7 +1041,8 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
                         burn = bool(job["subtitles"]["burn"])
                         dub_segments = caption_segments(cues, translated, timing)
                         alignment_state = align_dub(dub_segments, dub, target, work, aligner)
-                        subtitle_path, caption_report = write_captions(staged, dub_segments, target, size, burn, produced)
+                        subtitle_path, caption_report = write_captions(
+                            staged, dub_segments, target, size, burn, produced, offset_ms=offset_ms)
                         report.setdefault("captions", {})["dub"] = dict(caption_report, alignment=alignment_state)
                         mux_subtitles(out, subtitle_path, final, target, burn, manifest.get("duration_ms"),
                                       lambda f: emit("file:dub", .9 + .1 * f))

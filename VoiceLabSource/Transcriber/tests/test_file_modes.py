@@ -1,6 +1,7 @@
 """Dropped-file modes: cues, subtitles, translation contract, dub placement and mixing."""
 import array
 import json
+import math
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -482,6 +483,77 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.calls, ["fake"])
         self.assertTrue((self.root / "original.mp4").is_file())
 
+    def test_video_exports_follow_delayed_first_audio_track(self):
+        # A manually imported WAV starts at the first audio frame, while the
+        # preserved MP4 has video from zero and also an earlier, default track.
+        ffmpeg = fm._ffmpeg()
+        original = self.root / "original.mp4"
+        subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-y",
+                        "-f", "lavfi", "-i", "color=c=black:s=320x180:r=10:d=5",
+                        "-itsoffset", "2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=2",
+                        "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=24000:d=5",
+                        "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0", "-c:v", "libx264", "-c:a", "aac",
+                        "-disposition:a:0", "0", "-disposition:a:1", "default", str(original)], check=True)
+        imported = self.root / "incoming-original.wav"
+        subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(original), "-map", "0:a:0",
+                        "-vn", "-ar", str(fm.RATE), "-ac", "1", "-c:a", "pcm_s16le", str(imported)], check=True)
+        self.assertGreater(max(map(abs, fm.read_wav(imported)[:fm.RATE // 10])), 1000)
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest.update(source="manual_import", duration_ms=1000 * len(fm.read_wav(imported)) / fm.RATE)
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        transcript_path = self.root / "transcript.json"
+        transcript = json.loads(transcript_path.read_bytes())
+        transcript["segments"] = [{"id": "p1-1", "speaker_id": "p1", "text": "Test.", "start_ms": 200, "end_ms": 900,
+                                   "words": [{"text": "Test.", "start_ms": 240, "end_ms": 540}]}]
+        transcript_path.write_text(json.dumps(transcript), encoding="utf-8")
+        materials = self.root / "Материалы"
+
+        def assert_caption_start(text, expected, decimal=","):
+            timestamp = text.split(" --> ", 1)[0].splitlines()[-1]
+            seconds = float(timestamp.rsplit(":", 1)[-1].replace(decimal, "."))
+            self.assertAlmostEqual(seconds, expected, delta=0.07)
+
+        def embedded_captions(video):
+            return subprocess.run([ffmpeg, "-v", "error", "-i", str(video), "-map", "0:s:0", "-f", "srt", "-"],
+                                  check=True, capture_output=True, text=True).stdout
+
+        self.job(modes=["translate", "subtitles"], source_language="en", target_language="ru",
+                 subtitles={"language": "both"})
+        self.run_job()
+        with self.subTest(export="selectable video subtitles"):
+            assert_caption_start((materials / "Субтитры.en.srt").read_text(), 2.197)
+            assert_caption_start((materials / "Субтитры.en.vtt").read_text(), 2.197, decimal=".")
+            assert_caption_start(embedded_captions(materials / "Клип · субтитры ru.mp4"), 2.157)
+            self.assertIn("[00:00:00]", (materials / "Перевод.ru.md").read_text())
+
+        self.job(modes=["subtitles"], source_language="en", subtitles={"language": "source", "burn": True})
+        self.run_job()
+        with self.subTest(export="burned video subtitles"):
+            events = (materials / "Субтитры.en.ass").read_text().split("Dialogue: ", 1)[1]
+            self.assertAlmostEqual(float(events.split(",")[1].rsplit(":", 1)[-1]), 2.197, delta=0.07)
+
+        self.job(modes=["translate", "subtitles", "dub"], source_language="en", target_language="ru",
+                 subtitles={"language": "both"}, mix={"original_volume": 1})
+        self.run_job()
+        dubbed = materials / "Клип · озвучка ru.mp4"
+        mixed = fm.to_pcm(dubbed)
+        with self.subTest(export="dubbed video timing"):
+            self.assertLess(max(map(abs, mixed[:fm.RATE])), 100)
+            self.assertGreater(max(map(abs, mixed[3 * fm.RATE:4 * fm.RATE])), 1000)
+            # Measure the fake voice at 300 Hz separately from the 440 Hz background.
+            voice_window = mixed[23 * fm.RATE // 10:24 * fm.RATE // 10]
+            cycle = math.tau * 300 / fm.RATE
+            in_phase = sum(sample * math.cos(index * cycle) for index, sample in enumerate(voice_window))
+            quadrature = sum(sample * math.sin(index * cycle) for index, sample in enumerate(voice_window))
+            self.assertGreater(math.hypot(in_phase, quadrature) / len(voice_window), 1000)
+            assert_caption_start(embedded_captions(dubbed), 2.157)
+            assert_caption_start((materials / "Субтитры.en.srt").read_text(), 2.197)
+        with self.subTest(export="standalone voice clock"):
+            voice = fm.read_wav(materials / "Только голос.ru.wav")
+            self.assertGreater(max(map(abs, voice[fm.RATE // 4:fm.RATE // 2])), 1000)
+            self.assertAlmostEqual(len(voice), len(fm.read_wav(imported)), delta=fm.RATE // 100)
+
     def test_video_exports_skip_attached_cover(self):
         ffmpeg = fm._ffmpeg()
         original = self.root / "original.mp4"
@@ -549,6 +621,10 @@ class RunTests(unittest.TestCase):
                         "-metadata:s:a:0", "language=rus", "-metadata:s:a:1", "language=deu",
                         "-disposition:v:0", "0", "-disposition:v:1", "default",
                         "-disposition:a:0", "0", "-disposition:a:1", "default", str(multi)], check=True)
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest["source"] = "manual_import"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         self.job(modes=["subtitles"], subtitles={"language": "source", "burn": True})
 
         for with_audio in (True, False):
