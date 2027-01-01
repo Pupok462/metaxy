@@ -42,7 +42,12 @@ def validate_app(app: Path) -> dict:
         raise ValueError('Missing or inconsistent signed application test evidence; rebuild first')
     # Run only offline tests, never the GUI or any live audio route.
     result = subprocess.run([str(app / 'Contents/MacOS/LiveCallTranslator'), '--self-test'],
-                            capture_output=True, text=True, check=True)
+                            capture_output=True, text=True)
+    if result.returncode:
+        failures = [line for stream in (result.stdout, result.stderr)
+                    for line in stream.splitlines() if line.startswith('FAIL:')]
+        detail = '\n'.join(failures) or 'No failing assertion reported.'
+        raise ValueError(f'Application self-tests failed (return code {result.returncode}).\n{detail}')
     actual = sum(line.startswith('PASS:') for line in result.stdout.splitlines())
     if actual != count or 'FAIL:' in result.stdout + result.stderr:
         raise ValueError('Application self-tests differ from signed evidence')

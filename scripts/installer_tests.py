@@ -1,7 +1,9 @@
 """Failure-path tests for the source installer's verified input boundary."""
+import hashlib
 import io
 import json
 from pathlib import Path
+import plistlib
 import tarfile
 import tempfile
 import sys
@@ -10,7 +12,58 @@ from unittest.mock import patch
 
 import assemble_runtime as assembly
 import install_macos
+import package_installer
 from runtime_validation import REQUIRED, validate_runtime
+
+
+class PackageSelfTestTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.app = Path(temp.name) / 'Metaxy.app'
+        resources = self.app / 'Contents/Resources'
+        self.executable = self.app / 'Contents/MacOS/LiveCallTranslator'
+        resources.mkdir(parents=True)
+        self.executable.parent.mkdir()
+        self.metadata = {'CFBundleIdentifier': package_installer.APP_ID}
+        (self.app / 'Contents/Info.plist').write_bytes(plistlib.dumps(self.metadata))
+        manifest = b'synthetic build evidence\n'
+        (resources / 'BuildInputs.sha256').write_bytes(manifest)
+        (resources / 'SelfTests.txt').write_text(
+            'PASS: signed offline assertion\nPassed assertions: 1\n'
+            f'BuildInputs.sha256 digest: {hashlib.sha256(manifest).hexdigest()}\n'
+        )
+
+    def validate(self, script):
+        self.executable.write_text('#!/bin/sh\n[ "$1" = "--self-test" ] || exit 99\n' + script)
+        self.executable.chmod(0o700)
+        with patch.object(package_installer, 'run'):
+            return package_installer.validate_app(self.app)
+
+    def test_failed_self_tests_report_only_failed_assertions_and_exit_code(self):
+        with self.assertRaisesRegex(ValueError, 'return code 1') as error:
+            self.validate(
+                "printf '%s\\n' 'PASS: unrelated success'\n"
+                "printf '%s' 'FAIL: first assertion'\n"
+                "printf '%s\\n' 'FAIL: second assertion' 'unrelated log' >&2\nexit 1\n"
+            )
+        message = str(error.exception)
+        self.assertIn('FAIL: first assertion', message)
+        self.assertIn('FAIL: second assertion', message)
+        self.assertNotIn('unrelated', message)
+
+    def test_failed_self_tests_without_assertion_report_the_exit_code(self):
+        with self.assertRaisesRegex(ValueError, 'return code 7') as error:
+            self.validate("printf '%s\\n' 'unrelated log' >&2\nexit 7\n")
+        self.assertIn('No failing assertion reported', str(error.exception))
+        self.assertNotIn('unrelated log', str(error.exception))
+
+    def test_successful_self_tests_still_have_to_match_signed_evidence(self):
+        self.assertEqual(self.validate("printf '%s\\n' 'PASS: offline assertion'\n"), self.metadata)
+        with self.assertRaisesRegex(ValueError, 'differ from signed evidence'):
+            self.validate('exit 0\n')
+        with self.assertRaisesRegex(ValueError, 'differ from signed evidence'):
+            self.validate("printf '%s\\n' 'PASS: offline assertion' 'prefix FAIL: assertion'\n")
 
 
 class RuntimeTests(unittest.TestCase):
