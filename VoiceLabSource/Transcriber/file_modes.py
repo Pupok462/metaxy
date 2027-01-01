@@ -853,118 +853,132 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
                             "cues": len(cues), "video": video}
     emit("file:cues", 0.0)
 
-    translated = None
-    if "translate" in job["modes"] or "dub" in job["modes"] or (
-            "subtitles" in job["modes"] and job["subtitles"]["language"] in ("target", "both")):
-        if job["translation"]["provider"] == "none":
-            raise FileModeError("Для перевода выбери способ перевода.")
-        backend = translation_backend(job, processor_config)
-        key = _sha(json.dumps({"cues": cues, "backend": {k: v for k, v in backend.items() if k != "credential_env"},
-                               "target": target, "prompt": PROMPT}, sort_keys=True, ensure_ascii=False).encode())
-        cache = work_root / f"translation-{key[:24]}.json"
-        if cache.is_file() and not cache.is_symlink():
-            try:
-                saved = json.loads(cache.read_bytes())
-                texts = saved.get("texts") if isinstance(saved, dict) else None
-                if (isinstance(texts, dict) and saved.get("target") == target
-                        and all(isinstance(texts.get(c["id"]), str) and texts[c["id"]].strip() for c in cues)):
-                    translated = texts
-            except ValueError:
-                pass  # A partial checkpoint can still be usable.
-        if translated is None:
-            translated = asyncio.run(translate_in_order(cues, job, backend, credentials, emit, translate, cache))
-            _write(cache, json.dumps({"backend": backend.get("provider", "") + "/" + backend.get("model", ""),
-                                      "target": target, "texts": translated}, ensure_ascii=False))
-            cache.with_suffix(".partial").unlink(missing_ok=True)
-        report["translation"] = {"provider": backend.get("provider"), "model": backend.get("model")}
-        lines = [f"# Перевод · {LANGUAGE_NAMES.get(target.split('-')[0], target)}", "",
-                 "Перевод по репликам. Время — от начала записи.", ""]
-        for cue in cues:
-            lines.append(f"[{_stamp(cue['start_ms'], '.')[:8]}] **{names.get(cue['speaker_id'], cue['speaker_id'])}:** {translated[cue['id']]}")
-        name = f"Перевод.{target}.md"
-        _write(materials / name, "\n".join(lines) + "\n")
-        produced.append(name)
-
-    if "subtitles" in job["modes"]:
-        wanted = {"source": ["source"], "target": ["target"], "both": ["source", "target"]}[job["subtitles"]["language"]]
-        language_of = {"source": manifest.get("incoming_language") or "orig", "target": target}
-        report["captions"] = {}
-        subtitle_paths = {}
-        emit("file:subtitles", 0.0)
-        for which in wanted:
-            caption_rows = segments if which == "source" else caption_segments(cues, translated)
-            subtitle_paths[which], report["captions"][which] = write_captions(
-                materials, caption_rows, language_of[which], size, job["subtitles"]["burn"], produced)
-        if video and "dub" not in job["modes"]:
-            # With "dub" the subtitles ride inside the dubbed video instead of a second mp4.
-            emit("file:subtitles", 0.05)
-            which = wanted[-1]
-            name = f"{stem} · субтитры {language_of[which]}.mp4"
-            with tempfile.TemporaryDirectory(dir=work_root) as temp:
-                out = Path(temp) / "out.mp4"
-                mux_subtitles(original, subtitle_paths[which], out,
-                              language_of[which], job["subtitles"]["burn"], manifest.get("duration_ms"),
-                              lambda f: emit("file:subtitles", .05 + .95 * f))
-                name = _publish_media(out, materials / name)
-            produced.append(name)
-        emit("file:subtitles", 1.0)
-
-    if "dub" in job["modes"]:
-        source_audio = original or folder / manifest["tracks"][0]["file"]
-        speakers = sorted({c["speaker_id"] for c in cues})
-        with tempfile.TemporaryDirectory(dir=work_root) as work:
-            cloning = job["voice"]["provider"] in ("command", "auto") and bool(job["voice"].get("command"))
-            references = speaker_references(folder, manifest, segments, work) if cloning else {}
-            speak = synthesizer(job, speakers, references, credentials)
-            emit("file:dub", 0.0)
-            clips = {}
-            for index, cue in enumerate(cues):
-                clips[cue["id"]] = speak(translated[cue["id"]], cue["speaker_id"], work)
-                emit("file:dub", (index + 1) / len(cues) * 0.85)
-            total_ms = float(manifest.get("duration_ms") or cues[-1]["end_ms"])
-            track, timing = place(cues, clips, total_ms)
-            dub = Path(work) / "dub.wav"
-            write_wav(dub, track)
-            extension = "mp4" if video else "m4a"
-            name = f"{stem} · озвучка {target}.{extension}"
-            out = Path(work) / ("out." + extension)
-            mix_dub(source_audio, dub, out, job["mix"]["original_volume"], video)
-            subtitles_state = None
-            if video:
-                emit("file:dub", 0.9)
+    # Stage next to the final files for same-volume promotion.
+    with tempfile.TemporaryDirectory(prefix=".file-modes-", dir=materials) as directory:
+        staged = Path(directory)
+        revisioned = set()
+        translated = None
+        if "translate" in job["modes"] or "dub" in job["modes"] or (
+                "subtitles" in job["modes"] and job["subtitles"]["language"] in ("target", "both")):
+            if job["translation"]["provider"] == "none":
+                raise FileModeError("Для перевода выбери способ перевода.")
+            backend = translation_backend(job, processor_config)
+            key = _sha(json.dumps({"cues": cues, "backend": {k: v for k, v in backend.items() if k != "credential_env"},
+                                   "target": target, "prompt": PROMPT}, sort_keys=True, ensure_ascii=False).encode())
+            cache = work_root / f"translation-{key[:24]}.json"
+            if cache.is_file() and not cache.is_symlink():
                 try:
-                    final = Path(work) / "final.mp4"
-                    burn = bool(job["subtitles"]["burn"])
-                    dub_segments = caption_segments(cues, translated, timing)
-                    alignment_state = align_dub(dub_segments, dub, target, work, aligner)
-                    subtitle_path, caption_report = write_captions(materials, dub_segments, target, size, burn, produced)
-                    report.setdefault("captions", {})["dub"] = dict(caption_report, alignment=alignment_state)
-                    mux_subtitles(out, subtitle_path, final, target, burn, manifest.get("duration_ms"),
-                                  lambda f: emit("file:dub", .9 + .1 * f))
-                    if not final.is_file() or final.stat().st_size == 0:
-                        raise FileModeError("Субтитры не добавились в видео.")
-                    out = final
-                    subtitles_state = "burned" if burn else "track"
-                except Exception as exc:
-                    raise FileModeError("Субтитры не добавились в видео. Повтори обработку.") from exc
-            name = _publish_media(out, materials / name)
+                    saved = json.loads(cache.read_bytes())
+                    texts = saved.get("texts") if isinstance(saved, dict) else None
+                    if (isinstance(texts, dict) and saved.get("target") == target
+                            and all(isinstance(texts.get(c["id"]), str) and texts[c["id"]].strip() for c in cues)):
+                        translated = texts
+                except ValueError:
+                    pass  # A partial checkpoint can still be usable.
+            if translated is None:
+                translated = asyncio.run(translate_in_order(cues, job, backend, credentials, emit, translate, cache))
+                _write(cache, json.dumps({"backend": backend.get("provider", "") + "/" + backend.get("model", ""),
+                                          "target": target, "texts": translated}, ensure_ascii=False))
+                cache.with_suffix(".partial").unlink(missing_ok=True)
+            report["translation"] = {"provider": backend.get("provider"), "model": backend.get("model")}
+            lines = [f"# Перевод · {LANGUAGE_NAMES.get(target.split('-')[0], target)}", "",
+                     "Перевод по репликам. Время — от начала записи.", ""]
+            for cue in cues:
+                lines.append(f"[{_stamp(cue['start_ms'], '.')[:8]}] **{names.get(cue['speaker_id'], cue['speaker_id'])}:** {translated[cue['id']]}")
+            name = f"Перевод.{target}.md"
+            _write(staged / name, "\n".join(lines) + "\n")
             produced.append(name)
-            voice_only = f"Только голос.{target}.wav"
-            _move(dub, materials / voice_only)
-            produced.append(voice_only)
-            report["dub"] = dict(speak.describe(), cues=len(timing),
-                                 late_cues=sum(t["late_ms"] > 1500 for t in timing),
-                                 max_speedup=max((t["speedup"] for t in timing), default=1.0))
-            if subtitles_state:
-                report["dub"]["subtitles"] = subtitles_state
-        emit("file:dub", 1.0)
 
-    # Do not label old exports with new inputs if a file changed mid-render.
-    if (_sha((folder / JOB_FILE).read_bytes()) != job_hash
-            or _sha((folder / "transcript.json").read_bytes()) != raw_hash):
-        raise FileModeError("Файл задания или транскрипт изменился. Повтори обработку.")
-    report["job_sha256"] = job_hash
-    report["transcript_sha256"] = raw_hash
-    report["files"] = produced
-    _write(materials / ".file-modes.json", json.dumps(report, ensure_ascii=False, sort_keys=True, indent=1))
-    return produced
+        if "subtitles" in job["modes"]:
+            wanted = {"source": ["source"], "target": ["target"], "both": ["source", "target"]}[job["subtitles"]["language"]]
+            language_of = {"source": manifest.get("incoming_language") or "orig", "target": target}
+            report["captions"] = {}
+            subtitle_paths = {}
+            emit("file:subtitles", 0.0)
+            for which in wanted:
+                caption_rows = segments if which == "source" else caption_segments(cues, translated)
+                subtitle_paths[which], report["captions"][which] = write_captions(
+                    staged, caption_rows, language_of[which], size, job["subtitles"]["burn"], produced)
+            if video and "dub" not in job["modes"]:
+                # With "dub" the subtitles ride inside the dubbed video instead of a second mp4.
+                emit("file:subtitles", 0.05)
+                which = wanted[-1]
+                name = f"{stem} · субтитры {language_of[which]}.mp4"
+                with tempfile.TemporaryDirectory(dir=work_root) as temp:
+                    out = Path(temp) / "out.mp4"
+                    mux_subtitles(original, subtitle_paths[which], out,
+                                  language_of[which], job["subtitles"]["burn"], manifest.get("duration_ms"),
+                                  lambda f: emit("file:subtitles", .05 + .95 * f))
+                    _move(out, staged / name)
+                revisioned.add(name)
+                produced.append(name)
+            emit("file:subtitles", 1.0)
+
+        if "dub" in job["modes"]:
+            source_audio = original or folder / manifest["tracks"][0]["file"]
+            speakers = sorted({c["speaker_id"] for c in cues})
+            with tempfile.TemporaryDirectory(dir=work_root) as work:
+                cloning = job["voice"]["provider"] in ("command", "auto") and bool(job["voice"].get("command"))
+                references = speaker_references(folder, manifest, segments, work) if cloning else {}
+                speak = synthesizer(job, speakers, references, credentials)
+                emit("file:dub", 0.0)
+                clips = {}
+                for index, cue in enumerate(cues):
+                    clips[cue["id"]] = speak(translated[cue["id"]], cue["speaker_id"], work)
+                    emit("file:dub", (index + 1) / len(cues) * 0.85)
+                total_ms = float(manifest.get("duration_ms") or cues[-1]["end_ms"])
+                track, timing = place(cues, clips, total_ms)
+                dub = Path(work) / "dub.wav"
+                write_wav(dub, track)
+                extension = "mp4" if video else "m4a"
+                name = f"{stem} · озвучка {target}.{extension}"
+                out = Path(work) / ("out." + extension)
+                mix_dub(source_audio, dub, out, job["mix"]["original_volume"], video)
+                subtitles_state = None
+                if video:
+                    emit("file:dub", 0.9)
+                    try:
+                        final = Path(work) / "final.mp4"
+                        burn = bool(job["subtitles"]["burn"])
+                        dub_segments = caption_segments(cues, translated, timing)
+                        alignment_state = align_dub(dub_segments, dub, target, work, aligner)
+                        subtitle_path, caption_report = write_captions(staged, dub_segments, target, size, burn, produced)
+                        report.setdefault("captions", {})["dub"] = dict(caption_report, alignment=alignment_state)
+                        mux_subtitles(out, subtitle_path, final, target, burn, manifest.get("duration_ms"),
+                                      lambda f: emit("file:dub", .9 + .1 * f))
+                        if not final.is_file() or final.stat().st_size == 0:
+                            raise FileModeError("Субтитры не добавились в видео.")
+                        out = final
+                        subtitles_state = "burned" if burn else "track"
+                    except Exception as exc:
+                        raise FileModeError("Субтитры не добавились в видео. Повтори обработку.") from exc
+                _move(out, staged / name)
+                revisioned.add(name)
+                produced.append(name)
+                voice_only = f"Только голос.{target}.wav"
+                _move(dub, staged / voice_only)
+                produced.append(voice_only)
+                report["dub"] = dict(speak.describe(), cues=len(timing),
+                                     late_cues=sum(t["late_ms"] > 1500 for t in timing),
+                                     max_speedup=max((t["speedup"] for t in timing), default=1.0))
+                if subtitles_state:
+                    report["dub"]["subtitles"] = subtitles_state
+            emit("file:dub", 1.0)
+
+        # Validate the render before changing any of the previous exports.
+        if (_sha((folder / JOB_FILE).read_bytes()) != job_hash
+                or _sha((folder / "transcript.json").read_bytes()) != raw_hash):
+            raise FileModeError("Файл задания или транскрипт изменился. Повтори обработку.")
+        published = []
+        for name in produced:
+            if name in revisioned:
+                name = _publish_media(staged / name, materials / name)
+            else:
+                _move(staged / name, materials / name)
+            published.append(name)
+
+        report["job_sha256"] = job_hash
+        report["transcript_sha256"] = raw_hash
+        report["files"] = published
+        _write(materials / ".file-modes.json", json.dumps(report, ensure_ascii=False, sort_keys=True, indent=1))
+        return published

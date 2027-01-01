@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Export audio subtitles even when the file title contains `Video:`.
+- Preserve existing file exports when a render is rejected because its inputs changed.
 
 ## 0.15.2 (147) — local candidate, 2026-12-22
 
