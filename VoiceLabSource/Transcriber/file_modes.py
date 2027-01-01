@@ -699,7 +699,9 @@ def mux_subtitles(original, subtitle, target, language, burn, duration_ms=0, rep
             extension = Path(subtitle).suffix
             shutil.copy(subtitle, Path(temp) / ("subs" + extension))
             style = CAPTION_SCALE + (",ass=subs.ass" if extension == ".ass" else ",subtitles=subs.srt")
-            base = [ff, "-nostdin", "-y", "-v", "error", "-i", str(original), "-vf", style]
+            # Use the same streams as the caption canvas and imported audio.
+            base = [ff, "-nostdin", "-y", "-v", "error", "-i", str(original),
+                    "-map", "0:V:0", "-map", "0:a:0?", "-vf", style]
             audio = ["-c:a", "aac", "-b:a", "192k", str(target)]
             for codec in (["-c:v", "h264_videotoolbox", "-b:v", "6M"],
                           ["-c:v", "libx264", "-crf", "20", "-preset", "veryfast"]):
