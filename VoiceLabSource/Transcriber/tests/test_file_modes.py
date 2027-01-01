@@ -355,6 +355,40 @@ class RunTests(unittest.TestCase):
         srt = (self.root / "Материалы" / "Субтитры.ja.srt").read_text()
         self.assertEqual(srt, "1\n00:00:00,100 --> 00:00:01,800\n今日は晴れ。\n")
 
+    def test_translated_subtitles_keep_cjk_sentence_boundaries(self):
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        transcript_path = self.root / "transcript.json"
+        transcript = json.loads(transcript_path.read_bytes())
+        materials = self.root / "Материалы"
+        for language, first, second in (
+            ("ja", "今日は晴れ。", "明日も晴れます。"),
+            ("zh", "你好吗？", "我很好。"),
+            ("ja", "素晴らしい！", "また会いましょう。"),
+            ("en", "Today is sunny.", "Tomorrow is sunny too."),
+        ):
+            with self.subTest(terminal=first[-1]):
+                manifest["incoming_language"] = language
+                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                transcript["segments"] = [
+                    {"id": "s1", "speaker_id": "p1", "start_ms": 100, "end_ms": 1100, "text": first},
+                    {"id": "s2", "speaker_id": "p1", "start_ms": 2100, "end_ms": 3100, "text": second},
+                ]
+                transcript_path.write_text(json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
+                self.job(modes=["translate", "subtitles"], source_language=language, target_language="en",
+                         subtitles={"language": "target"})
+
+                async def translate(cues, job, backend, credentials, emit):
+                    return {cue["id"]: cue["text"].replace(first, "First.").replace(second, "Second.")
+                            for cue in cues}
+
+                fm.run(self.root, translate=translate, processor_config=self._backend_config())
+                self.assertEqual((materials / "Субтитры.en.srt").read_text(encoding="utf-8"),
+                                 "1\n00:00:00,100 --> 00:00:01,100\nFirst.\n\n"
+                                 "2\n00:00:02,100 --> 00:00:03,100\nSecond.\n")
+                report = json.loads((materials / ".file-modes.json").read_bytes())
+                self.assertEqual(report["cues"], 2)
+
     def test_video_subtitles_and_dub(self):
         self.job(modes=["translate", "subtitles", "dub"], target_language="en", subtitles={"language": "both"})
         produced = self.run_job()
