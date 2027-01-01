@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Respect the halfwidth Japanese full stop `｡` at the end of transcript segments when timing translated subtitles.
 - Keep sentences ending in `。`, `？`, or `！` separate when translating file subtitles.
 - Tag Thai, Vietnamese, and Indonesian subtitles with their language in MP4 exports.
 - Preserve literal transcript text in WebVTT subtitle exports.
