@@ -293,6 +293,31 @@ class CueTests(unittest.TestCase):
         self.assertEqual(fm.srt(cues, {"x": "Привет"}), "1\n01:02:03,004 --> 01:02:04,500\nПривет\n")
         self.assertTrue(fm.vtt(cues, {"x": "Привет"}).startswith("WEBVTT\n\n01:02:03.004 --> 01:02:04.500\nПривет"))
 
+    def test_caption_exports_skip_only_cues_that_collapse_at_output_precision(self):
+        segments = [
+            {"start_ms": 0, "end_ms": 2501, "speaker_id": "p1", "text": "Go. Now"},
+            {"start_ms": 1000, "end_ms": 1800, "speaker_id": "p2", "text": "Yes"},
+            {"start_ms": 2600, "end_ms": 2601, "speaker_id": "p3", "text": "OK"},
+        ]
+        for offset, middle, resume in (
+                (0, [], "00:00:01.000"),
+                (0.25, [("00:00:01.000", "00:00:01.001", "Yes")], "00:00:01.001")):
+            with self.subTest(offset=offset), tempfile.TemporaryDirectory() as directory:
+                materials = Path(directory)
+                fm.write_captions(materials, segments, "en", (1080, 1920), False, [], offset_ms=offset)
+                expected = [
+                    ("00:00:00.000", "00:00:01.000", "Go."),
+                    *middle,
+                    (resume, "00:00:02.501", "Now"),
+                    ("00:00:02.600", "00:00:02.601", "OK"),
+                ]
+                blocks = [f"{start} --> {end}\n{caption}\n" for start, end, caption in expected]
+                self.assertEqual((materials / "Субтитры.en.vtt").read_text(encoding="utf-8"),
+                                 "WEBVTT\n\n" + "\n".join(blocks))
+                blocks = [f"{index}\n{start.replace('.', ',')} --> {end.replace('.', ',')}\n{caption}\n"
+                          for index, (start, end, caption) in enumerate(expected, 1)]
+                self.assertEqual((materials / "Субтитры.en.srt").read_text(encoding="utf-8"), "\n".join(blocks))
+
     def test_webvtt_escapes_literal_caption_text(self):
         cues = [{"id": "x", "start_ms": 0, "end_ms": 1200}]
         text = '<i>word</i> &amp; & -->\n«Привет», "мир"'

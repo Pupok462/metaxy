@@ -447,18 +447,27 @@ def _stamp(ms, separator):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02}{separator}{ms % 1000:03}"
 
 
+def _caption_timestamps(cues, separator):
+    for cue in cues:
+        start = _stamp(cue["start_ms"], separator)
+        end = _stamp(cue["end_ms"], separator)
+        # A positive interval can collapse when rounded to whole milliseconds.
+        if start != end:
+            yield cue["id"], start, end
+
+
 def srt(cues, texts):
     rows = []
-    for number, cue in enumerate(cues, 1):
-        rows.append(f"{number}\n{_stamp(cue['start_ms'], ',')} --> {_stamp(cue['end_ms'], ',')}\n{texts[cue['id']]}\n")
+    for number, (cue_id, start, end) in enumerate(_caption_timestamps(cues, ","), 1):
+        rows.append(f"{number}\n{start} --> {end}\n{texts[cue_id]}\n")
     return "\n".join(rows)
 
 
 def vtt(cues, texts):
     rows = ["WEBVTT", ""]
-    for cue in cues:
-        text = escape(texts[cue["id"]], quote=False)
-        rows.append(f"{_stamp(cue['start_ms'], '.')} --> {_stamp(cue['end_ms'], '.')}\n{text}\n")
+    for cue_id, start, end in _caption_timestamps(cues, "."):
+        text = escape(texts[cue_id], quote=False)
+        rows.append(f"{start} --> {end}\n{text}\n")
     return "\n".join(rows)
 
 

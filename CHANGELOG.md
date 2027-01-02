@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Omit cues that round to zero duration in SRT and WebVTT subtitle exports.
 - Respect sentence breaks before supplementary Han characters in timed subtitle exports.
 - Keep opening Japanese quotes with the following text in timed subtitle exports.
 - Preserve names with supplementary Han characters when joining transcript and subtitle fragments.
