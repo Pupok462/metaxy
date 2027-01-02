@@ -111,6 +111,37 @@ class CueTests(unittest.TestCase):
                 self.assertEqual(joined["spans"], [(100, 1000), (1100, 1800)])
                 self.assertEqual(joined["words"], segments[0]["words"] + segments[1]["words"])
 
+    def test_corner_quote_joins_preserve_file_cue_width(self):
+        quote = "日" * (fm.MAX_CUE_CHARS // 2 - len("「はい」")) + "「はい」"
+        tail = "と" * (fm.MAX_CUE_CHARS - len(quote))
+        for first, second, needs_split in (
+            ("「はい。」", "と言った。", False),
+            (quote, tail, False),
+            (quote, tail + "。", True),
+        ):
+            with self.subTest(first=first, second=second):
+                segments = [
+                    {"id": "s1", "speaker_id": "p1", "start_ms": 0, "end_ms": 1000,
+                     "text": first, "spans": []},
+                    {"id": "s2", "speaker_id": "p1", "start_ms": 1000, "end_ms": 2000,
+                     "text": second, "spans": []},
+                ]
+                joined, = fm.join_sentences(segments)
+                self.assertEqual(joined["text"], first + second)
+                self.assertEqual(joined["spans"], [(0, 1000), (1000, 2000)])
+
+                cues = fm.make_cues([joined])
+
+                if needs_split:
+                    self.assertEqual(joined["cue_text"], first + " " + second)
+                    self.assertEqual([cue["text"] for cue in cues], [first, second])
+                    self.assertLessEqual(cues[0]["end_ms"], cues[1]["start_ms"])
+                else:
+                    self.assertNotIn("cue_text", joined)
+                    self.assertEqual([cue["text"] for cue in cues], [first + second])
+                self.assertTrue(all(len(cue["text"]) <= fm.MAX_CUE_CHARS for cue in cues))
+                self.assertEqual((cues[0]["start_ms"], cues[-1]["end_ms"]), (0, 2000))
+
     def test_join_sentences_unions_only_overlapping_spans(self):
         segments = [
             {"id": "s1", "speaker_id": "p1", "start_ms": 1000, "end_ms": 3000,
