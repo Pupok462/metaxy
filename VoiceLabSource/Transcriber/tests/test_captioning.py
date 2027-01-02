@@ -7,6 +7,7 @@ import unittest
 
 import captioning as cap
 import file_modes as fm
+import stt
 
 
 def segment(text, words=None, end=4000):
@@ -23,6 +24,30 @@ class CaptionTests(unittest.TestCase):
                  word(" мир", 500, 800), word("!", 800, 800)]
         result = cap.match_words("Привет, мир!", words, 0, 1000)
         self.assertEqual(result, [word("Привет,", 100, 350), word("мир!", 500, 800)])
+
+    def test_caption_exports_preserve_timing_after_leading_punctuation(self):
+        for text, locale, tokens, measured_count in (
+            ("「試験」", "ja", [("「", .7, .7), ("試", .7, 1.2), ("験", 1.25, 1.7), ("」", 1.7, 1.7)], 2),
+            ("— Привет!", "ru", [("—", .7, .7), ("Привет", .7, 1.7), ("!", 1.7, 1.7)], 1),
+        ):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as directory:
+                response = stt.normalize({"segments": [{
+                    "text": text, "start": 0, "end": 3,
+                    "words": [{"word": token, "start": start, "end": end} for token, start, end in tokens],
+                }]}, 3, "synthetic", locale)
+                normalized_words = response["segments"][0].get("words", [])
+                words = [word(w["text"], w["start"] * 1000, w["end"] * 1000) for w in normalized_words]
+
+                path, report = fm.write_captions(
+                    Path(directory), [segment(text, words, 3000)], locale, (1920, 1080), False, [])
+
+                self.assertEqual(path.read_text(encoding="utf-8"),
+                                 f"1\n00:00:00,700 --> 00:00:01,700\n{text}\n")
+                self.assertEqual(report["measured_words"], measured_count)
+                self.assertEqual(report["estimated_words"], 0)
+
+    def test_punctuation_only_has_no_measured_timing(self):
+        self.assertIsNone(cap.match_words("「」", [word("「」", 200, 400)], 0, 1000))
 
     def test_changed_text_invalid_or_coarse_clocks_are_not_word_evidence(self):
         for words in ([word("другое", 0, 1000)], [word("Привет мир", 0, 1000)],
