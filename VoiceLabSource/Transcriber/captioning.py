@@ -22,6 +22,7 @@ HAN_OR_KANA = r"\u3040-\u30ff" + BMP_HAN
 VARIATION_SELECTORS = r"\ufe00-\ufe0f\U000e0100-\U000e01ef"
 _BMP_HAN_OR_KANA = re.compile(rf"[{HAN_OR_KANA}]")
 _SUPPLEMENTARY_CHARACTERS = re.compile(r"[^\u0000-\uffff]")
+_VARIATION_SELECTOR = re.compile(rf"[{VARIATION_SELECTORS}]")
 
 
 def _is_han_or_kana(character):
@@ -40,10 +41,13 @@ def supplementary_han(text):
 
 def fragment_separator(left, right):
     """Join Han or kana after local script, sentence stops or closing corner quotes."""
-    if (left and right and (left[-1] in "。｡！？」』" or _is_han_or_kana(left[-1]))
-            and _is_han_or_kana(right[0])):
-        return ""
-    return " "
+    if not left or not right or not _is_han_or_kana(right[0]):
+        return " "
+    # Classify the base without dropping selectors from the original text.
+    edge = len(left) - 1
+    while edge > 0 and _VARIATION_SELECTOR.fullmatch(left[edge]):
+        edge -= 1
+    return "" if left[-1] in "。｡！？」』" or _is_han_or_kana(left[edge]) else " "
 
 
 def _canonical_casefold(text):

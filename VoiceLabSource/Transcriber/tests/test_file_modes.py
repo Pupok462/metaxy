@@ -116,13 +116,16 @@ class CueTests(unittest.TestCase):
                 self.assertEqual(joined["spans"], [(100, 1000), (1100, 1800)])
                 self.assertEqual(joined["words"], segments[0]["words"] + segments[1]["words"])
 
-    def test_corner_quote_joins_preserve_file_cue_width(self):
+    def test_unspaced_joins_preserve_file_cue_width(self):
         quote = "日" * (fm.MAX_CUE_CHARS // 2 - len("「はい」")) + "「はい」"
+        variant = "日" * (fm.MAX_CUE_CHARS // 2 - len("葛\U000e0100")) + "葛\U000e0100"
         tail = "と" * (fm.MAX_CUE_CHARS - len(quote))
         for first, second, needs_split in (
             ("「はい。」", "と言った。", False),
             (quote, tail, False),
             (quote, tail + "。", True),
+            (variant, tail, False),
+            (variant, tail + "。", True),
         ):
             with self.subTest(first=first, second=second):
                 segments = [
@@ -629,15 +632,23 @@ class RunTests(unittest.TestCase):
         manifest_path.write_text(json.dumps(manifest))
         transcript_path = self.root / "transcript.json"
         transcript = json.loads(transcript_path.read_text())
-        transcript["segments"] = [
-            {"id": "incoming-original-1", "start_ms": 100, "end_ms": 1000, "speaker_id": "p1", "text": "今日"},
-            {"id": "incoming-original-2", "start_ms": 1000, "end_ms": 1800, "speaker_id": "p1", "text": "は晴れ。"},
-        ]
-        transcript_path.write_text(json.dumps(transcript, ensure_ascii=False))
         self.job(modes=["subtitles"], subtitles={"language": "source"})
-        self.run_job()
-        srt = (self.root / "Материалы" / "Субтитры.ja.srt").read_text()
-        self.assertEqual(srt, "1\n00:00:00,100 --> 00:00:01,800\n今日は晴れ。\n")
+        for first, second in (("今日", "は晴れ。"), ("葛\U000e0100", "飾です")):
+            with self.subTest(first=ascii(first)):
+                transcript["segments"] = [
+                    {"id": "incoming-original-1", "start_ms": 100, "end_ms": 1000, "speaker_id": "p1", "text": first},
+                    {"id": "incoming-original-2", "start_ms": 1000, "end_ms": 1800, "speaker_id": "p1", "text": second},
+                ]
+                transcript_path.write_text(json.dumps(transcript, ensure_ascii=False))
+                self.run_job()
+                materials = self.root / "Материалы"
+                for extension, prefix, clocks in (
+                    ("srt", "1", "00:00:00,100 --> 00:00:01,800"),
+                    ("vtt", "WEBVTT\n", "00:00:00.100 --> 00:00:01.800"),
+                ):
+                    with self.subTest(format=extension):
+                        subtitle = (materials / f"Субтитры.ja.{extension}").read_text()
+                        self.assertEqual(subtitle, f"{prefix}\n{clocks}\n{first}{second}\n")
 
     def test_translated_subtitle_reaches_end_of_nested_overlap(self):
         transcript_path = self.root / "transcript.json"

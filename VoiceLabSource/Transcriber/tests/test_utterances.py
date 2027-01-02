@@ -114,6 +114,23 @@ class TurnTests(unittest.TestCase):
         self.assertEqual(turn['text'], '「はい」𠮷田です。')
         self.assertEqual(turn['segment_ids'], ['a', 'b', 'c'])
 
+    def test_join_turn_fragments_after_han_variation_selectors(self):
+        for first, second, separator in (
+            ('葛', '飾です', ''),
+            ('葛\ufe00', '飾です', ''),
+            ('葛\U000e0100', '飾です', ''),
+            ('𠮷\U000e0100', '田です', ''),
+            ('☕\ufe0f', 'です', ' '),
+            ('葛\U000e0100', 'Metaxy', ' '),
+            ('\U000e0100', '飾です', ' '),
+        ):
+            with self.subTest(first=ascii(first), second=second):
+                turn, = group_turns([self.row('a', 100, 1000, first),
+                                     self.row('b', 1000, 1800, second)])
+                self.assertEqual(turn['text'], first + separator + second)
+                self.assertEqual((turn['start_ms'], turn['end_ms']), (100, 1800))
+                self.assertEqual(turn['segment_ids'], ['a', 'b'])
+
     def test_brief_interruption_keeps_both_turn_boundaries_and_overlap(self):
         rows = [self.row('a', 100, 2000, 'Предложение.'),
                 self.row('b', 1800, 2100, 'Нет.', 'peer'),
