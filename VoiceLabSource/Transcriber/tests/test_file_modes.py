@@ -1203,6 +1203,53 @@ class RunTests(unittest.TestCase):
         with wave.open(str(self.root / "Материалы" / "Только голос.de.wav")) as voice:
             self.assertGreaterEqual(voice.getnframes(), 4 * fm.RATE)
 
+    def test_apple_dub_preserves_audio_when_pitch_shift_drops_clip(self):
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["original_import"] = {"file": "incoming-original.wav", "name": "Fixture.wav"}
+        manifest_path.write_text(json.dumps(manifest))
+        transcript_path = self.root / "transcript.json"
+        transcript = json.loads(transcript_path.read_text())
+        transcript["speakers"].append({"id": "p3", "label": "Собеседник 3"})
+        transcript["segments"][1]["end_ms"] = 3000
+        transcript["segments"].append({
+            "id": "incoming-original-3", "speaker_id": "p3",
+            "start_ms": 3300, "end_ms": 3900, "text": "Short.",
+        })
+        transcript_path.write_text(json.dumps(transcript))
+        self.job(modes=["dub"], target_language="en", voice={"provider": "apple"})
+        processor_config = self._backend_config()
+
+        short_clip = tone(0.02)
+        shifted_clip = tone(0.4, value=2000)
+        run = fm._run
+        materials = self.root / "Материалы"
+        for label, lost_clip in (("empty", tone(0)), ("silent", tone(0.02, value=0))):
+            with self.subTest(pitch_result=label):
+                def run_with_synthetic_voice(argv, **kwargs):
+                    if argv[0] == "/usr/bin/say":
+                        text = Path(argv[argv.index("-f") + 1]).read_text(encoding="utf-8")
+                        fm.write_wav(argv[argv.index("-o") + 1], short_clip if text == "EN Short." else tone(0.4))
+                        return
+                    if "-filter:a" in argv and argv[argv.index("-filter:a") + 1].startswith("asetrate="):
+                        source = fm.read_wav(argv[argv.index("-i") + 1])
+                        fm.write_wav(argv[-1], lost_clip if source == short_clip else shifted_clip)
+                        return
+                    return run(argv, **kwargs)
+
+                with patch.object(fm, "apple_voices", return_value=[("Synthetic", "en_US")]), \
+                        patch.object(fm, "_run", side_effect=run_with_synthetic_voice):
+                    produced = fm.run(self.root, translate=self.translate, processor_config=processor_config)
+                self.assertIn("Fixture · озвучка en.m4a", produced)
+                track = fm.read_wav(materials / "Только голос.en.wav")
+                report = json.loads((materials / ".file-modes.json").read_bytes())["dub"]
+                materials.rename(self.root / label)
+                second_start = 2200 * fm.RATE // 1000
+                third_start = 3300 * fm.RATE // 1000
+                self.assertEqual(track[second_start:second_start + len(shifted_clip)], shifted_clip)
+                self.assertEqual(track[third_start:third_start + len(short_clip)], short_clip)
+                self.assertEqual(report["cues"], 3)
+
     def _run_local_audio_dub(self, voice_samples):
         manifest_path = self.root / "manifest.json"
         manifest = json.loads(manifest_path.read_text())

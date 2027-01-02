@@ -659,14 +659,15 @@ class Synthesizer:
 
 
 def shift_pitch(samples, ratio):
-    """Pitch by `ratio` at the same duration."""
+    """Shift pitch at the same duration, keeping the input if the result has no signal."""
     with tempfile.TemporaryDirectory() as temp:
         source, target = Path(temp) / "in.wav", Path(temp) / "out.wav"
         write_wav(source, samples)
         _run([_ffmpeg(), "-nostdin", "-y", "-v", "error", "-i", str(source), "-filter:a",
               f"asetrate={RATE * ratio:.0f},aresample={RATE},atempo={1 / ratio:.4f}",
               "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le", str(target)])
-        return read_wav(target)
+        shifted = read_wav(target)
+        return shifted if any(shifted) else samples
 
 
 _MAX_TTS_RESPONSE_BYTES = 64 * 1024 * 1024
