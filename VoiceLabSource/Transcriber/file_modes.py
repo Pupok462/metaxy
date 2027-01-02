@@ -379,7 +379,10 @@ def translation_text(text, source, *, target_language=""):
         return " ".join(translated)
     joined = [translated[0]]
     for left, right in zip(translated, translated[1:]):
-        if not (_is_unspaced_translation_edge(left[-1]) and _is_unspaced_translation_edge(right[0])):
+        base = captioning.last_base_character(left)
+        # Only letters inherit their edge classification through a selector.
+        left_edge = base if base.isalpha() else left[-1]
+        if not (_is_unspaced_translation_edge(left_edge) and _is_unspaced_translation_edge(right[0])):
             joined.append(" ")
         joined.append(right)
     return "".join(joined)
@@ -1037,7 +1040,7 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
                             "target": target, "prompt": PROMPT}
             if _uses_unspaced_translation(target):
                 # Old full and partial caches only contain the already-joined text.
-                cache_inputs["join_revision"] = 1
+                cache_inputs["join_revision"] = 2
             key = _sha(json.dumps(cache_inputs, sort_keys=True, ensure_ascii=False).encode())
             cache = work_root / f"translation-{key[:24]}.json"
             if cache.is_file() and not cache.is_symlink():
