@@ -324,6 +324,12 @@ class CueTests(unittest.TestCase):
 
 
 class MixTests(unittest.TestCase):
+    def test_trim_silence_keeps_padding_around_detectable_audio(self):
+        speech = tone(0.5)
+        padded = tone(0.2, value=0) + speech + tone(0.2, value=0)
+
+        self.assertEqual(fm.trim_silence(padded), tone(0.02, value=0) + speech + tone(0.05, value=0))
+
     def test_mix_preserves_the_audible_tail_of_either_input(self):
         require_ffmpeg(self)
         with tempfile.TemporaryDirectory() as folder:
@@ -1217,10 +1223,21 @@ class RunTests(unittest.TestCase):
         self.assertEqual(list((self.root / "Материалы").iterdir()), [])
 
     def test_quiet_synthesis_can_publish_a_dub(self):
-        produced = self._run_local_audio_dub(tone(1, value=100))
+        speech = tone(1, value=100)
+        self._assert_dub_preserves_quiet_speech(speech, speech)
+
+    def test_quiet_synthesis_with_trailing_silence_preserves_speech(self):
+        speech = tone(0.75, value=100)
+        self._assert_dub_preserves_quiet_speech(speech + tone(0.25, value=0), speech)
+
+    def _assert_dub_preserves_quiet_speech(self, samples, speech):
+        produced = self._run_local_audio_dub(samples)
         self.assertIn("Fixture · озвучка en.m4a", produced)
         track = fm.read_wav(self.root / "Материалы" / "Только голос.en.wav")
-        self.assertEqual(max(map(abs, track)), 100)
+        # The fixture has two cues with enough room for both full clips.
+        voiced = array.array("h", (sample for sample in track if sample))
+        self.assertEqual(len(voiced), 2 * len(speech))
+        self.assertEqual(voiced, speech * 2)
 
     def test_local_voice_command_preserves_placeholder_like_paths(self):
         recording = self.root / "Recordings {language}"

@@ -545,6 +545,9 @@ def trim_silence(samples, threshold=300):
     start, end = 0, len(samples)
     while start < end and abs(samples[start]) < threshold:
         start += 1
+    if start == end:
+        # Without a detectable boundary, trimming could discard quiet speech.
+        return samples
     while end > start and abs(samples[end - 1]) < threshold:
         end -= 1
     return samples[max(0, start - RATE // 50):min(len(samples), end + RATE // 20)]
