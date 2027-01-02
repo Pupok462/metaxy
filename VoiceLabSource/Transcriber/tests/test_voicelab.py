@@ -441,6 +441,10 @@ class VoiceLabTests(unittest.TestCase):
             ('可以开始了吗？', '现在开始。', ''),
             ('保存成功！', '现在关闭。', ''),
             ('保存しました。', 'Open the next screen', ' '),
+            ('彼は「了解」', 'と続けた。', ''),
+            ('彼は『確認済み』', 'と答えた。', ''),
+            ('「了解」', 'Next screen', ' '),
+            ('“Metaxy”', '字幕を保存。', ' '),
         ]
         for first, second, separator in cases:
             with self.subTest(first=first, second=second):
