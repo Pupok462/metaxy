@@ -538,7 +538,13 @@ class RunTests(unittest.TestCase):
             "并在施工地点附近设置临时通道和指示标志，",
             "让乘坐火车的旅客和来周边店铺购买日用品的居民都能安全通行。",
         )
+        japanese_comma = "工事の間も駅を利用する人や周辺のお店に来る人が安全に通れるように通路の位置と工事の日程を調整し、"
+        japanese_tail = "田さんは現場の担当者と一緒に案内板を設置して初めて駅に来る人にも分かりやすく説明する予定です。"
+        chinese_comma = "为了让施工期间每天从车站经过的居民和外地旅客都能安全通行工作人员已经反复讨论了临时通道的安排，"
+        chinese_tail = "先生还会和现场工作人员一起在车站入口附近设置清晰的指示牌并安排专人向每位有需要的旅客解释新的路线。"
         numbers = "春" * 82 + "二、三日"
+        supplementary_numbers = "𠮷" + numbers[1:]
+        supplementary_emoji = japanese_comma + "😀" + japanese_tail.replace("人", "𠮷", 1)
         transcript = self.root / "transcript.json"
         received = []
 
@@ -553,6 +559,12 @@ class RunTests(unittest.TestCase):
             ("mixed", ("Metaxy " + "".join(japanese[:2]), "".join(japanese[2:]))),
             ("short", ("駅に着いたら、電話してください。",)),
             ("numbers", (numbers,)),
+            ("japanese_bmp_han", (japanese_comma, "吉" + japanese_tail)),
+            ("japanese_supplementary_han", (japanese_comma, "𠮷" + japanese_tail)),
+            ("chinese_bmp_han", (chinese_comma, "吉" + chinese_tail)),
+            ("chinese_supplementary_han", (chinese_comma, "𠮷" + chinese_tail)),
+            ("supplementary_numbers", (supplementary_numbers,)),
+            ("supplementary_emoji", (supplementary_emoji,)),
         ):
             with self.subTest(case=label):
                 received.clear()
@@ -564,7 +576,7 @@ class RunTests(unittest.TestCase):
                 produced = fm.run(self.root, translate=translate, processor_config=self._backend_config())
                 self.assertEqual(produced, ["Перевод.en.md"])
                 self.assertEqual(tuple(cue["text"] for cue in received), expected)
-                if label != "numbers":
+                if label not in ("numbers", "supplementary_numbers", "supplementary_emoji"):
                     self.assertTrue(all(len(cue["text"]) <= fm.MAX_CUE_CHARS for cue in received))
                 self.assertEqual((received[0]["start_ms"], received[-1]["end_ms"]), (1000, 17000))
                 for left, right in zip(received, received[1:]):

@@ -47,11 +47,6 @@ TRANSLATION_PROVIDERS = ("auto", "backend", "none")
 MAX_CUE_CHARS = 84
 MAX_CUE_MS = 7000
 HAN_NUMERALS = "〇零一二三四五六七八九十百千万萬亿億两兩"
-# A comma between numerals can be part of a number or a range.
-UNSPACED_CLAUSE_BOUNDARY = (
-    rf"(?<=[、，])(?=[{captioning.HAN_OR_KANA}])"
-    rf"(?!(?<=[\d{HAN_NUMERALS}][、，])[{HAN_NUMERALS}])"
-)
 MAX_SPEEDUP = 1.6
 LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]{2,4})?")
 LANGUAGE_NAMES = {
@@ -213,6 +208,13 @@ def join_sentences(segments, gap_ms=1500):
 
 # ------------------------------------------------------------------- cues
 
+def _unspaced_clause_boundary(text):
+    han = re.escape(captioning.supplementary_han(text))
+    # A comma between numerals can be part of a number or a range.
+    return (rf"(?<=[、，])(?=[{captioning.HAN_OR_KANA}{han}])"
+            rf"(?!(?<=[\d{HAN_NUMERALS}][、，])[{HAN_NUMERALS}])")
+
+
 def _pieces(text):
     """Split at sentence and word boundaries, retaining the separator before each piece."""
     parts = re.split(rf"((?<=[.!?…])\s+|{_unspaced_sentence_boundary(text)})", text.strip())
@@ -223,7 +225,7 @@ def _pieces(text):
         if len(sentence) <= MAX_CUE_CHARS:
             yield separator, sentence
             continue
-        fragments = re.split(rf"(\s+|{UNSPACED_CLAUSE_BOUNDARY})", sentence)
+        fragments = re.split(rf"(\s+|{_unspaced_clause_boundary(sentence)})", sentence)
         line = fragments[0]
         for boundary, fragment in zip(fragments[1::2], fragments[2::2]):
             gap = " " if boundary else ""
