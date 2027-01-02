@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve names with supplementary Han characters when joining transcript and subtitle fragments.
 - Keep exporting call transcripts when a previous summary's archive link is broken.
 - Split long Japanese and Chinese file translation cues at clause commas while preserving the original spacing.
 - Avoid adding a space after a closing corner quote before Han or kana in transcript and subtitle text.

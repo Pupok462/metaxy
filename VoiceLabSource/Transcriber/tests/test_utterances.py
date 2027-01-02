@@ -106,6 +106,14 @@ class TurnTests(unittest.TestCase):
                                                 text='Начали. Продолжаем.', segment_ids=['a', 'b'])])
         self.assertEqual(rows, before)
 
+    def test_join_supplementary_han_after_corner_quote(self):
+        rows = [self.row('a', 0, 1000, '「はい」'),
+                self.row('b', 1100, 2000, '𠮷'),
+                self.row('c', 2100, 3000, '田です。')]
+        turn, = group_turns(rows)
+        self.assertEqual(turn['text'], '「はい」𠮷田です。')
+        self.assertEqual(turn['segment_ids'], ['a', 'b', 'c'])
+
     def test_brief_interruption_keeps_both_turn_boundaries_and_overlap(self):
         rows = [self.row('a', 100, 2000, 'Предложение.'),
                 self.row('b', 1800, 2100, 'Нет.', 'peer'),
