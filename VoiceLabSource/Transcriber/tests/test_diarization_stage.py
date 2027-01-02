@@ -450,6 +450,40 @@ class AlignmentTests(unittest.TestCase):
         pieces = alignment.attribute(row, [(0, 2, 'a'), (2, 4, 'b')])
         self.assertEqual(pieces[0]['attribution']['reason'], 'speaker_change_inside_segment')
 
+    def test_equal_coverage_does_not_assign_a_speaker(self):
+        balanced = {'start': 0, 'end': 4, 'text': 'we agree now', 'words': [
+            {'word': 'we', 'start': .25, 'end': .75},
+            {'word': ' agree', 'start': 1.75, 'end': 2.25},
+            {'word': ' now', 'start': 3, 'end': 3.5}]}
+        decimal = dict(balanced, words=[
+            balanced['words'][0], {'word': ' agree', 'start': 1.7, 'end': 2.3}, balanced['words'][2]])
+        short = {'start': 1.75, 'end': 2.25, 'text': 'agree', 'words': [balanced['words'][1]]}
+        dominant = dict(balanced, words=[
+            balanced['words'][0], {'word': ' agree', 'start': 3.625, 'end': 3.875},
+            {'word': ' now', 'start': 3.9, 'end': 3.99}])
+        for first, second in [('a', 'b'), ('z', 'a')]:
+            for name, row, boundary in [
+                ('exact', balanced, 2), ('decimal', decimal, 2), ('single word', short, 2),
+                ('no words', dict(short, words=[]), 2), ('dominant voice', dominant, 3.75),
+            ]:
+                with self.subTest(case=name, first=first, second=second):
+                    pieces = alignment.attribute(row, [(0, boundary, first), (boundary, 4, second)])
+                    self.assertEqual(len(pieces), 1)
+                    piece = pieces[0]
+                    self.assertEqual((piece['start'], piece['end'], piece['text']),
+                                     (row['start'], row['end'], row['text']))
+                    self.assertIsNone(piece['label'])
+                    self.assertEqual(piece['attribution']['method'], 'ambiguous')
+                    self.assertEqual(piece['attribution']['reason'], 'speaker_change_inside_segment')
+                    self.assertEqual({candidate['label'] for candidate in piece['attribution']['candidates']},
+                                     {first, second})
+                    self.assertEqual(piece['attribution']['change_points'], [boundary])
+
+            with self.subTest(case='unique winner', first=first, second=second):
+                pieces = alignment.attribute(balanced, [(0, 1.875, first), (1.875, 4, second)])
+                self.assertEqual([(piece['label'], piece['text']) for piece in pieces],
+                                 [(first, 'we'), (second, 'agree now')])
+
     def test_word_timing_preserves_short_second_voice_inside_dominant_segment(self):
         row = {'start': 0, 'end': 4, 'text': 'one two', 'words': [
             {'word': 'one', 'start': .1, 'end': 3.5}, {'word': 'two', 'start': 3.65, 'end': 3.95}]}

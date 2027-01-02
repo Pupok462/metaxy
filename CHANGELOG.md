@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep speaker attribution ambiguous when two voices have equal coverage at a transcript boundary.
 - Preserve literal directory names in paths passed to local voice commands.
 - Report a dubbing error when synthesized audio is empty or entirely silent.
 - Respect speech pauses after quoted Japanese and Chinese sentence endings in subtitle exports.

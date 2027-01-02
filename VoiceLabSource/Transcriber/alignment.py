@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import re
 
-VERSION = 'alignment-3'
+VERSION = 'alignment-4'
 DOMINANT_SHARE = .8        # share of attributed speech for a confident choice
 MINOR_VOICE_SECONDS = .5   # a second voice shorter than this is boundary noise
 OVERLAP_SECONDS = .3       # simultaneous voices longer than this are ambiguous
@@ -93,6 +93,10 @@ def _candidates(total):
             for label, seconds in sorted(total.items(), key=lambda kv: (-kv[1], kv[0]))]
 
 
+def _coverage_tied(ranked):
+    return len(ranked) > 1 and math.isclose(ranked[0][1], ranked[1][1], rel_tol=0, abs_tol=1e-9)
+
+
 def asr_uncertainty(row):
     """Bounded confidence evidence kept with the segment for the reconcile stage."""
     result = {}
@@ -132,20 +136,23 @@ def attribute(row, turns, *, precision='segments', single_voice=None):
             'method': 'ambiguous', 'reason': 'overlap', 'overlap_seconds': round(overlap, 3),
             'candidates': _candidates(total)})]
     share = top / attributed if attributed else 0.0
+    ambiguous_coverage = _coverage_tied(ranked)
     # Proven word boundaries take precedence over segment-level dominance:
     # even a short acknowledgement by a second voice must keep its speaker.
     words = words_of(row)
     if precision != 'audio-envelope' and words and _letters(join_words(words)) == _letters(base['text']):
-        pieces = _split_by_words(words, turns)
+        pieces, tied_word = _split_by_words(words, turns)
         if pieces and len(pieces) > 1:
             return pieces
-    if second < MINOR_VOICE_SECONDS and (precision != 'audio-envelope' or len(ranked) == 1):
+        ambiguous_coverage = ambiguous_coverage or tied_word
+    if (not ambiguous_coverage and second < MINOR_VOICE_SECONDS
+            and (precision != 'audio-envelope' or len(ranked) == 1)):
         return [dict(base, label=top_label, attribution={'method': 'diarization', 'confidence': round(share, 3)})]
     if precision == 'audio-envelope':
         # Text spans the whole audio chunk: no evidence where each voice's words are.
         return [dict(base, label=None, attribution={
             'method': 'ambiguous', 'reason': 'coarse_timing', 'candidates': _candidates(total)})]
-    if share >= DOMINANT_SHARE:
+    if not ambiguous_coverage and share >= DOMINANT_SHARE:
         return [dict(base, label=top_label, attribution={'method': 'diarization', 'confidence': round(share, 3)})]
     return [dict(base, label=None, attribution={
         'method': 'ambiguous', 'reason': 'speaker_change_inside_segment',
@@ -153,16 +160,22 @@ def attribute(row, turns, *, precision='segments', single_voice=None):
 
 
 def _split_by_words(words, turns):
+    """Return possible pieces and whether a word had tied exclusive coverage."""
     labels = []
     for word in words:
         a, b = word['start'], max(word['end'], word['start'] + 1e-3)
         exclusive, _, overlap, _ = coverage(a, b, turns)
-        best = max(exclusive.items(), key=lambda kv: (kv[1], kv[0]))[0] if exclusive else None
-        labels.append(None if overlap > (b - a) / 2 else best)
+        if not exclusive or overlap > (b - a) / 2:
+            labels.append(None)
+            continue
+        ranked = sorted(exclusive.items(), key=lambda kv: -kv[1])
+        if _coverage_tied(ranked):
+            return None, True
+        labels.append(ranked[0][0])
     # An overlapping or unaligned word has no proven voice. Keep the whole
     # segment disputed rather than borrowing a neighbouring speaker's label.
     if any(label is None for label in labels):
-        return None
+        return None, False
     groups = []
     for word, label in zip(words, labels):
         if groups and groups[-1][0] == label:
@@ -173,8 +186,8 @@ def _split_by_words(words, turns):
     for index, (label, group) in enumerate(groups):
         text = join_words(group)
         if not text:
-            return None
+            return None, False
         pieces.append({'start': group[0]['start'], 'end': max(group[-1]['end'], group[0]['start'] + 1e-3),
                        'text': text, 'label': label, 'piece': index + 1, 'timing_precision': 'word',
                        'attribution': {'method': 'diarization_word_split', 'confidence': None}})
-    return pieces
+    return pieces, False
