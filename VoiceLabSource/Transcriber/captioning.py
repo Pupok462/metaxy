@@ -31,6 +31,12 @@ def _is_han_or_kana(character):
     ))
 
 
+def supplementary_han(text):
+    """Return unique supplementary Han characters in the text, in code-point order."""
+    return "".join(sorted({character for character in _SUPPLEMENTARY_CHARACTERS.findall(text)
+                           if _is_han_or_kana(character)}))
+
+
 def fragment_separator(left, right):
     """Join Han or kana after local script, sentence stops or closing corner quotes."""
     if (left and right and (left[-1] in "。｡！？」』" or _is_han_or_kana(left[-1]))
@@ -65,8 +71,7 @@ def _display_tokens(text):
     unspaced = HAN_OR_KANA + r"\uac00-\ud7af"
     voicing = rf"[{KANA_VOICING_MARKS}]*"
     single = rf"[{unspaced}]{voicing}"
-    supplementary = set(_SUPPLEMENTARY_CHARACTERS.findall(text))
-    han = re.escape("".join(sorted(c for c in supplementary if _is_han_or_kana(c))))
+    han = re.escape(supplementary_han(text))
     if han:
         # A variation selector stays with the ideograph whose glyph it selects.
         single = rf"[{han}][{VARIATION_SELECTORS}]*{voicing}|{single}"
