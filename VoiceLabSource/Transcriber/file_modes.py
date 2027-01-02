@@ -632,11 +632,8 @@ class Synthesizer:
             values = {"{text_file}": str(source), "{output}": str(target), "{language}": self.language,
                       "{speaker}": speaker, "{reference_audio}": reference.get("audio", ""),
                       "{reference_text}": reference.get("text", "")}
-            argv = []
-            for part in self.command:
-                for key, value in values.items():
-                    part = part.replace(key, value)
-                argv.append(part)
+            placeholders = re.compile("|".join(map(re.escape, values)))
+            argv = [placeholders.sub(lambda match: values[match.group()], part) for part in self.command]
             _run(argv, timeout=float(self.voice.get("timeout_seconds", 600)))
             if not target.is_file():
                 raise FileModeError("Локальная озвучка не создала файл.")

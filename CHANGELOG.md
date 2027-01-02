@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve literal directory names in paths passed to local voice commands.
 - Report a dubbing error when synthesized audio is empty or entirely silent.
 - Respect speech pauses after quoted Japanese and Chinese sentence endings in subtitle exports.
 - Split measured Japanese and Chinese captions at sentence-ending punctuation.
