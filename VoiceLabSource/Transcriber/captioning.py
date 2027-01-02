@@ -16,6 +16,7 @@ MAX_PHRASE_MS = 2600
 PAUSE_MS = 450
 KANA_VOICING_MARKS = "\u3099\u309a"
 QUOTED_CJK_SENTENCE_END = re.compile(r"[。｡！？][」』”’]+$")
+CJK_OPENING_QUOTES = re.compile(r"( ?)([「『]+)$")
 HAN_OR_KANA = r"\u3040-\u30ff\u3400-\u9fff"
 _BMP_HAN_OR_KANA = re.compile(rf"[{HAN_OR_KANA}]")
 
@@ -128,6 +129,15 @@ def match_words(text, words, start_ms, end_ms, *, include_separators=False):
         if not out and prefix:
             token = (prefix + separator + token).lstrip(" ")
             separator = " " if prefix.startswith(" ") else ""
+        if out and include_separators:
+            previous_text = out[-1]["text"]
+            opening = CJK_OPENING_QUOTES.search(previous_text)
+            if opening:
+                # Keep the quotes with the speech they open, including at a cue break.
+                before, quotes = opening.groups()
+                out[-1]["text"] = previous_text[:opening.start()]
+                token = quotes + separator + token
+                separator = before
         out.append({"text": token, "start_ms": a, "end_ms": b})
         if include_separators:
             out[-1]["separator"] = separator

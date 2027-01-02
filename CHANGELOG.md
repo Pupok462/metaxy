@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep opening Japanese quotes with the following text in timed subtitle exports.
 - Preserve names with supplementary Han characters when joining transcript and subtitle fragments.
 - Keep exporting call transcripts when a previous summary's archive link is broken.
 - Split long Japanese and Chinese file translation cues at clause commas while preserving the original spacing.
