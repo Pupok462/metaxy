@@ -2,6 +2,7 @@
 import array
 import json
 import math
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1195,6 +1196,31 @@ class RunTests(unittest.TestCase):
         self.assertFalse(any(name.endswith(".mp4") for name in produced))
         with wave.open(str(self.root / "Материалы" / "Только голос.de.wav")) as voice:
             self.assertGreaterEqual(voice.getnframes(), 4 * fm.RATE)
+
+    def _run_local_audio_dub(self, voice_samples):
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["original_import"] = {"file": "incoming-original.wav", "name": "Fixture.wav"}
+        manifest_path.write_text(json.dumps(manifest))
+        voice = self.root / "voice.wav"
+        fm.write_wav(voice, voice_samples)
+        self.job(modes=["dub"], target_language="en", voice={
+            "provider": "command",
+            "command": [sys.executable, "-c", "import shutil, sys\nshutil.copyfile(*sys.argv[1:])",
+                        str(voice), "{output}"],
+        })
+        return fm.run(self.root, translate=self.translate, processor_config=self._backend_config())
+
+    def test_silent_synthesis_fails_before_publishing(self):
+        with self.assertRaisesRegex(fm.FileModeError, "Озвучка вернула аудио без звука"):
+            self._run_local_audio_dub(tone(1, value=0))
+        self.assertEqual(list((self.root / "Материалы").iterdir()), [])
+
+    def test_quiet_synthesis_can_publish_a_dub(self):
+        produced = self._run_local_audio_dub(tone(1, value=100))
+        self.assertIn("Fixture · озвучка en.m4a", produced)
+        track = fm.read_wav(self.root / "Материалы" / "Только голос.en.wav")
+        self.assertEqual(max(map(abs, track)), 100)
 
     def test_translation_requires_a_provider(self):
         self.job(modes=["translate"], target_language="en", translation={"provider": "none"})
