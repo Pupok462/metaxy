@@ -52,12 +52,15 @@ class CaptionTests(unittest.TestCase):
     def test_measured_cjk_sentences_start_in_separate_caption_cues(self):
         for locale, first, second in (
             ("ja", "了解。", "次へ。"),
+            ("ja", "了解。", "吉田。"),
+            ("ja", "了解。", "\U00020BB7田。"),
+            ("ja", "了解。", "\U0002F804田。"),
             ("ja", "了解｡", "次へ。"),
             ("zh", "确认？", "继续。"),
             ("zh", "确认！", "继续。"),
             ("en", "Okay.", "Next."),
         ):
-            with self.subTest(locale=locale, first=first), tempfile.TemporaryDirectory() as directory:
+            with self.subTest(locale=locale, first=first, second=second), tempfile.TemporaryDirectory() as directory:
                 text = (" " if locale == "en" else "").join((first, second))
                 expected = [(700, 1200, first), (1300, 1800, second)]
                 tokens = []
@@ -95,6 +98,18 @@ class CaptionTests(unittest.TestCase):
                                             for a, b, caption in highlights])
                 self.assertEqual(report["measured_words"], len(highlights))
                 self.assertEqual(report["estimated_words"], 0)
+
+    def test_estimated_supplementary_han_keeps_variation_selector_and_spacing(self):
+        variant = "\U00020BB7\U000E0100"
+        ideograph = "\U0002F804"
+        text = f"Meet 😀{variant}{ideograph}田"
+        self.assertEqual(cap.estimated_words(text, [(100, 900)]), [
+            dict(word("Meet", 100, 500), separator=""),
+            dict(word("😀", 500, 600), separator=" "),
+            dict(word(variant, 600, 700), separator=""),
+            dict(word(ideograph, 700, 800), separator=""),
+            dict(word("田", 800, 900), separator=""),
+        ])
 
     def test_measured_cjk_opening_quotes_stay_with_following_caption(self):
         for first, boundary, second, next_start in (
