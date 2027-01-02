@@ -110,6 +110,33 @@ class CueTests(unittest.TestCase):
                 self.assertEqual(joined["spans"], [(100, 1000), (1100, 1800)])
                 self.assertEqual(joined["words"], segments[0]["words"] + segments[1]["words"])
 
+    def test_join_sentences_unions_only_overlapping_spans(self):
+        segments = [
+            {"id": "s1", "speaker_id": "p1", "start_ms": 1000, "end_ms": 3000,
+             "text": "Check", "spans": [(1000, 3000)],
+             "words": [{"text": "Check", "start_ms": 1000, "end_ms": 1300}]},
+            {"id": "s2", "speaker_id": "p1", "start_ms": 1500, "end_ms": 1800,
+             "text": "the", "spans": [(1500, 1800)],
+             "words": [{"text": "the", "start_ms": 1500, "end_ms": 1800}]},
+            {"id": "s3", "speaker_id": "p1", "start_ms": 2000, "end_ms": 7000,
+             "text": "draft agenda.", "spans": [(2000, 4000), (4000, 5000), (6000, 7000)],
+             "words": [{"text": "draft", "start_ms": 4200, "end_ms": 4600},
+                       {"text": "agenda.", "start_ms": 6000, "end_ms": 6800}]},
+        ]
+
+        joined, = fm.join_sentences(segments)
+
+        self.assertEqual(joined["spans"], [(1000, 4000), (4000, 5000), (6000, 7000)])
+        self.assertEqual(segments[0]["spans"], [(1000, 3000)])
+        phrases, counts = fm.captioning.make_phrases([joined])
+        self.assertEqual(counts["measured_words"], 4)
+        word_times = [(w["start_ms"], w["end_ms"]) for p in phrases for w in p["words"]]
+        self.assertEqual(word_times, [(1000, 1300), (1500, 1800), (4200, 4600), (6000, 6800)])
+        phrases, counts = fm.captioning.make_phrases([dict(joined, words=[])])
+        self.assertEqual(counts["estimated_words"], 4)
+        word_times = [(w["start_ms"], w["end_ms"]) for p in phrases for w in p["words"]]
+        self.assertTrue(all(end <= 5000 or start >= 6000 for start, end in word_times))
+
     def test_unspaced_joins_keep_long_cues_splittable(self):
         chunk = "今日は晴れていて風が穏やかです"
         for prefix in ("", "Metaxy "):
@@ -438,6 +465,24 @@ class RunTests(unittest.TestCase):
         self.run_job()
         srt = (self.root / "Материалы" / "Субтитры.ja.srt").read_text()
         self.assertEqual(srt, "1\n00:00:00,100 --> 00:00:01,800\n今日は晴れ。\n")
+
+    def test_translated_subtitle_reaches_end_of_nested_overlap(self):
+        transcript_path = self.root / "transcript.json"
+        transcript = json.loads(transcript_path.read_bytes())
+        transcript["segments"] = [
+            {"id": "s1", "speaker_id": "p1", "start_ms": 100, "end_ms": 3900, "text": "Check"},
+            {"id": "s2", "speaker_id": "p1", "start_ms": 2200, "end_ms": 2700, "text": "the agenda."},
+        ]
+        transcript_path.write_text(json.dumps(transcript), encoding="utf-8")
+        self.job(modes=["subtitles"], subtitles={"language": "target"}, target_language="en")
+
+        self.run_job()
+
+        srt = (self.root / "Материалы" / "Субтитры.en.srt").read_text()
+        blocks = [block.splitlines() for block in srt.strip().split("\n\n")]
+        self.assertEqual(blocks[0][1].split(" --> ")[0], "00:00:00,100")
+        self.assertEqual(blocks[-1][1].split(" --> ")[1], "00:00:03,900")
+        self.assertEqual(" ".join(line for block in blocks for line in block[2:]), "EN Check the agenda.")
 
     def test_translated_subtitles_keep_cjk_sentence_boundaries(self):
         manifest_path = self.root / "manifest.json"
