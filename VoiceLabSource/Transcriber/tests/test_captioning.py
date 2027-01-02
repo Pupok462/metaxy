@@ -351,6 +351,31 @@ class CaptionTests(unittest.TestCase):
                     self.assertEqual(report["estimated_words"], 11)
                     self.assertEqual(report["measured_words"], 0)
 
+    def test_caption_exports_ignore_variation_selector_width(self):
+        for selector in ("", "\ufe00", "\U000e0100"):
+            text = "Confirmation numbers 葛" + selector
+            with self.subTest(selector=ascii(selector)), tempfile.TemporaryDirectory() as directory:
+                ass_file, report = fm.write_captions(
+                    Path(directory), [segment(text, end=2000)], "ja", (1080, 1920), True, [])
+                self.assertEqual(report["phrases"], 1)
+                for extension, prefix in (
+                    (".srt", "1\n00:00:00,000 --> 00:00:02,000\n"),
+                    (".vtt", "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n"),
+                ):
+                    with self.subTest(format=extension):
+                        self.assertEqual(
+                            ass_file.with_suffix(extension).read_text(encoding="utf-8"),
+                            prefix + text + "\n")
+
+                with self.subTest(format=".ass"):
+                    events = [line.split(",", 9)[9]
+                              for line in ass_file.read_text(encoding="utf-8").splitlines()
+                              if line.startswith("Dialogue:")]
+                    self.assertEqual({re.sub(r"\{[^}]*\}", "", event) for event in events}, {text})
+
+    def test_caption_width_accounts_for_emoji_presentation(self):
+        self.assertAlmostEqual(cap.advance("\u2764\ufe0f"), 1.4)
+
     def test_caption_exports_keep_kana_voicing_marks_attached(self):
         for prefix, voiced_kana, suffix in (
             ("これはいい", "こ\u3099", "はんです"),
