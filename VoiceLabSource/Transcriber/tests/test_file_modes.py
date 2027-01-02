@@ -487,6 +487,56 @@ class RunTests(unittest.TestCase):
         self.assertIsNone(fm.run(self.root))
         self.assertFalse((self.root / "Материалы").exists())
 
+    def test_translation_splits_long_cjk_sentences_at_commas(self):
+        japanese = (
+            "市役所は来月から駅前広場の改修工事を始める予定で、",
+            "工事の間も駅を利用する人や周辺の店に来る人が安全に通れるよう、",
+            "歩道の一部を時間帯によって閉鎖しながら臨時の通路を設け、",
+            "分かりやすい案内板を設置して交通整理の担当者も配置すると発表しました。",
+        )
+        chinese = (
+            "市政府计划从下个月开始改造火车站前的广场，负责施工的工作人员将在白天分阶段关闭部分人行道，"
+            "并在施工地点附近设置临时通道和指示标志，",
+            "让乘坐火车的旅客和来周边店铺购买日用品的居民都能安全通行。",
+        )
+        numbers = "春" * 82 + "二、三日"
+        transcript = self.root / "transcript.json"
+        received = []
+
+        async def translate(cues, *_):
+            received.extend(cues)
+            return {cue["id"]: f"Clause {index}" for index, cue in enumerate(cues, 1)}
+
+        self.job(modes=["translate"], target_language="en")
+        for label, expected in (
+            ("japanese", ("".join(japanese[:3]), japanese[3])),
+            ("chinese", chinese),
+            ("mixed", ("Metaxy " + "".join(japanese[:2]), "".join(japanese[2:]))),
+            ("short", ("駅に着いたら、電話してください。",)),
+            ("numbers", (numbers,)),
+        ):
+            with self.subTest(case=label):
+                received.clear()
+                source = "".join(expected)
+                transcript.write_text(json.dumps({"session_id": "s", "segments": [
+                    {"id": "incoming-original-1", "speaker_id": "p1",
+                     "text": source, "start_ms": 1000, "end_ms": 17000}
+                ]}), encoding="utf-8")
+                produced = fm.run(self.root, translate=translate, processor_config=self._backend_config())
+                self.assertEqual(produced, ["Перевод.en.md"])
+                self.assertEqual(tuple(cue["text"] for cue in received), expected)
+                if label != "numbers":
+                    self.assertTrue(all(len(cue["text"]) <= fm.MAX_CUE_CHARS for cue in received))
+                self.assertEqual((received[0]["start_ms"], received[-1]["end_ms"]), (1000, 17000))
+                for left, right in zip(received, received[1:]):
+                    self.assertLess(left["start_ms"], left["end_ms"])
+                    self.assertEqual(left["end_ms"], right["start_ms"])
+                markdown = (self.root / "Материалы" / produced[0]).read_text(encoding="utf-8")
+                rows = [line for line in markdown.splitlines() if line.startswith("[")]
+                self.assertEqual(len(rows), len(expected))
+                self.assertTrue(rows[0].startswith("[00:00:01] "))
+                self.assertTrue(rows[-1].endswith(f"Clause {len(expected)}"))
+
     def test_japanese_source_subtitles(self):
         manifest_path = self.root / "manifest.json"
         manifest = json.loads(manifest_path.read_text())

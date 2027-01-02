@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Split long Japanese and Chinese file translation cues at clause commas while preserving the original spacing.
 - Avoid adding a space after a closing corner quote before Han or kana in transcript and subtitle text.
 - Avoid adding spaces after Japanese and Chinese sentence stops when grouping transcript turns.
 - Preserve short clips when changing the pitch of a reused dubbing voice removes all audio.

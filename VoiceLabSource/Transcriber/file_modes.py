@@ -47,6 +47,12 @@ TRANSLATION_PROVIDERS = ("auto", "backend", "none")
 MAX_CUE_CHARS = 84
 MAX_CUE_MS = 7000
 UNSPACED_SENTENCE_BOUNDARY = r"(?<=[。｡！？])(?=[\u3040-\u30ff\u3400-\u9fff])"
+HAN_NUMERALS = "〇零一二三四五六七八九十百千万萬亿億两兩"
+# A comma between numerals can be part of a number or a range.
+UNSPACED_CLAUSE_BOUNDARY = (
+    rf"(?<=[、，])(?=[{captioning.HAN_OR_KANA}])"
+    rf"(?!(?<=[\d{HAN_NUMERALS}][、，])[{HAN_NUMERALS}])"
+)
 MAX_SPEEDUP = 1.6
 LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]{2,4})?")
 LANGUAGE_NAMES = {
@@ -211,16 +217,16 @@ def _pieces(text):
         if len(sentence) <= MAX_CUE_CHARS:
             yield separator, sentence
             continue
-        line = ""
-        for word in re.split(r"(?<=[,;:])\s+|\s+", sentence):
-            if line and len(line) + 1 + len(word) > MAX_CUE_CHARS:
+        fragments = re.split(rf"(\s+|{UNSPACED_CLAUSE_BOUNDARY})", sentence)
+        line = fragments[0]
+        for boundary, fragment in zip(fragments[1::2], fragments[2::2]):
+            gap = " " if boundary else ""
+            if len(line) + len(gap) + len(fragment) > MAX_CUE_CHARS:
                 yield separator, line
-                separator = " "
-                line = word
+                separator, line = gap, fragment
             else:
-                line = (line + " " + word).strip()
-        if line:
-            yield separator, line
+                line += gap + fragment
+        yield separator, line
 
 
 def _voiced_timeline(segment):
