@@ -230,18 +230,27 @@ class CueTests(unittest.TestCase):
 
     def test_internal_cjk_sentence_boundary_keeps_recognizer_fragments_unspaced(self):
         sentence = "今日は晴れていました。"
-        tail = "日" * 61
-        suffix = "本" * 20
-        segments = [
-            {"id": "s1", "speaker_id": "p1", "start_ms": 0, "end_ms": 4000,
-             "text": sentence + tail, "spans": []},
-            {"id": "s2", "speaker_id": "p1", "start_ms": 4000, "end_ms": 6000,
-             "text": suffix, "spans": []},
-        ]
+        for character in ("吉", "𠮷"):
+            name = character + "日" * 60
+            prefix = "本" * 20
+            for first, second, expected in (
+                (sentence + name, prefix, [sentence, name + prefix]),
+                (prefix, sentence + name, [prefix + sentence, name]),
+            ):
+                with self.subTest(character=character, boundary_in="left" if first.startswith(sentence) else "right"):
+                    segments = [
+                        {"id": "s1", "speaker_id": "p1", "start_ms": 0, "end_ms": 4000,
+                         "text": first, "spans": []},
+                        {"id": "s2", "speaker_id": "p1", "start_ms": 4000, "end_ms": 6000,
+                         "text": second, "spans": []},
+                    ]
 
-        cues = fm.make_cues(fm.join_sentences(segments))
+                    joined, = fm.join_sentences(segments)
+                    cues = fm.make_cues([joined])
 
-        self.assertEqual([cue["text"] for cue in cues], [sentence, tail + suffix])
+                    self.assertEqual(joined["text"], first + second)
+                    self.assertNotIn("cue_text", joined)
+                    self.assertEqual([cue["text"] for cue in cues], expected)
 
     def test_cjk_sentence_boundary_keeps_existing_spaces(self):
         for separator in (" ", "\u3000"):
@@ -566,6 +575,40 @@ class RunTests(unittest.TestCase):
                 self.assertEqual(len(rows), len(expected))
                 self.assertTrue(rows[0].startswith("[00:00:01] "))
                 self.assertTrue(rows[-1].endswith(f"Clause {len(expected)}"))
+
+    def test_translation_keeps_sentence_break_before_supplementary_han(self):
+        first = ("昨日は駅前の図書館で新しい資料を借りてから、"
+                 "会議の準備に必要な書類を担当の先生と一緒に確認しました。")
+        clause = "田さんは明日の朝から駅近くの会場に向かい、"
+        last = "初めて訪れる参加者のために入り口で案内を担当する予定です。"
+        self.job(modes=["translate"], target_language="en", source_language="ja")
+        for character in ("吉", "𠮷", "😀"):
+            with self.subTest(character=character):
+                source = first + character + clause + last
+                transcript = {"session_id": "s", "segments": [
+                    {"id": "incoming-original-1", "speaker_id": "p1",
+                     "text": source, "start_ms": 1000, "end_ms": 17000},
+                ]}
+                (self.root / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
+                received = []
+
+                async def translate(cues, *_):
+                    received.extend(cues)
+                    return {cue["id"]: f"Clause {index}" for index, cue in enumerate(cues, 1)}
+
+                produced = fm.run(self.root, translate=translate, processor_config=self._backend_config())
+                self.assertEqual(produced, ["Перевод.en.md"])
+                if character == "😀":
+                    expected_text = [first + character + clause, last]
+                    boundary, timecode = 12340, "00:00:12"
+                else:
+                    expected_text = [first, character + clause + last]
+                    boundary, timecode = 8922, "00:00:08"
+                self.assertEqual([cue["text"] for cue in received], expected_text)
+                self.assertEqual([(cue["start_ms"], cue["end_ms"]) for cue in received],
+                                 [(1000, boundary), (boundary, 17000)])
+                markdown = (self.root / "Материалы" / produced[0]).read_text(encoding="utf-8")
+                self.assertIn(f"[{timecode}] **p1:** Clause 2\n", markdown)
 
     def test_japanese_source_subtitles(self):
         manifest_path = self.root / "manifest.json"

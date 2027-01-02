@@ -46,7 +46,6 @@ VOICE_PROVIDERS = ("auto", "apple", "command", "openai", "elevenlabs")
 TRANSLATION_PROVIDERS = ("auto", "backend", "none")
 MAX_CUE_CHARS = 84
 MAX_CUE_MS = 7000
-UNSPACED_SENTENCE_BOUNDARY = r"(?<=[。｡！？])(?=[\u3040-\u30ff\u3400-\u9fff])"
 HAN_NUMERALS = "〇零一二三四五六七八九十百千万萬亿億两兩"
 # A comma between numerals can be part of a number or a range.
 UNSPACED_CLAUSE_BOUNDARY = (
@@ -164,6 +163,11 @@ def load_segments(folder, *, raw=None):
     return transcript, join_sentences(segments), names
 
 
+def _unspaced_sentence_boundary(text):
+    han = re.escape(captioning.supplementary_han(text))
+    return rf"(?<=[。｡！？])(?=[{captioning.HAN_OR_KANA}{han}])"
+
+
 def join_sentences(segments, gap_ms=1500):
     """Rejoin recognizer chunks of one speaker that split a sentence, so it is translated whole."""
     joined = []
@@ -178,9 +182,11 @@ def join_sentences(segments, gap_ms=1500):
             cue_separator = " "
             if not separator:
                 # Insert a split hint only if the text between real boundaries needs it.
-                left_token = re.split(UNSPACED_SENTENCE_BOUNDARY, cue_text.rsplit(maxsplit=1)[-1])[-1]
-                right_token = re.split(UNSPACED_SENTENCE_BOUNDARY, segment["text"].split(maxsplit=1)[0],
-                                       maxsplit=1)[0]
+                left_token = cue_text.rsplit(maxsplit=1)[-1]
+                right_token = segment["text"].split(maxsplit=1)[0]
+                boundary = _unspaced_sentence_boundary(left_token + right_token)
+                left_token = re.split(boundary, left_token)[-1]
+                right_token = re.split(boundary, right_token, maxsplit=1)[0]
                 if len(left_token) + len(right_token) <= MAX_CUE_CHARS:
                     cue_separator = ""
             # Source captions use clean text; cue construction can still split long joins.
@@ -209,7 +215,7 @@ def join_sentences(segments, gap_ms=1500):
 
 def _pieces(text):
     """Split at sentence and word boundaries, retaining the separator before each piece."""
-    parts = re.split(rf"((?<=[.!?…])\s+|{UNSPACED_SENTENCE_BOUNDARY})", text.strip())
+    parts = re.split(rf"((?<=[.!?…])\s+|{_unspaced_sentence_boundary(text)})", text.strip())
     for boundary, sentence in zip(["", *parts[1::2]], parts[::2]):
         if not sentence:
             continue
