@@ -197,9 +197,12 @@ def font_size(width, height):
 
 def advance(text):
     """Conservative glyph budget; libass must not auto-wrap a third line."""
+    # Keep extra room for U+FE0F, which can select a wider emoji glyph.
     return sum(1.05 if unicodedata.east_asian_width(c) in ("W", "F") else
                .35 if c.isspace() else .8 if c.isupper() else .7
-               for c in text if c not in KANA_VOICING_MARKS)
+               for c in text
+               if c not in KANA_VOICING_MARKS
+               and (c == "\ufe0f" or not _VARIATION_SELECTOR.fullmatch(c)))
 
 
 def _join_words(words):

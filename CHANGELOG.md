@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep subtitle line breaks stable around Han glyph variation selectors.
 - Avoid adding spaces inside names with Han variation selectors in Japanese and Chinese file translations.
 - Avoid inserting spaces after Han variation sequences when joining transcript and source subtitle fragments.
 - Keep Han variation selectors attached to their characters in timed subtitle exports.
