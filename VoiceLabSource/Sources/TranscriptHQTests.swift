@@ -115,7 +115,12 @@ private actor HQFinalizationGate {
                   && gapPCM == Data(repeating: 0x21, count: 960) + Data(repeating: 0x43, count: 1920),
                   "recorded short tail and next span preserve the measured four-second gap and every PCM byte")
             let id = UUID()
-            let writer = try SessionRecording(directory: root, metadata: ["source": "synthetic_fixture", "session_id": id.uuidString])
+            // Adding the fixture offsets across a binary clock boundary exposes rounding.
+            let writer = try SessionRecording(
+                directory: root,
+                metadata: ["source": "synthetic_fixture", "session_id": id.uuidString],
+                started: 2.0.nextDown
+            )
             writeAudio(writer); check(writer.finish(), "synthetic recorder closes")
             let (manifest, _) = try TranscriptHQDocument.json(writer.directory.appendingPathComponent("manifest.json"))
             let texts = TranscriptHQDocument.readLiveText(session: writer.directory, sessionID: id)
@@ -226,9 +231,17 @@ private actor HQFinalizationGate {
             let tracks = manifest["tracks"] as! [[String: Any]]
             let originals = tracks.filter { ($0["id"] as? String)?.hasSuffix("original") == true }
             check(originals.count == 2 && originals.allSatisfy { $0["sample_count"] as? Int == 48_000 }, "two original WAVs contain complete PCM")
-            let maps = originals.map { $0["clock_map"] as! [[String: Any]] }
-            check(NSArray(array: maps[0]).isEqual(to: maps[1]) && maps[0][0]["session_start_ms"] as? Double == 1_000 && maps[0][1]["session_start_ms"] as? Double == 5_000,
-                  "original clocks align and retain three-second gap")
+            let maps = originals.map { $0["clock_map"] as? [[String: Any]] ?? [] }
+            let firstStart = maps[0].first?["session_start_ms"] as? Double ?? .nan
+            let firstEnd = maps[0].first?["session_end_ms"] as? Double ?? .nan
+            let secondStart = maps[0].last?["session_start_ms"] as? Double ?? .nan
+            let toleranceMS = 0.001
+            let gap = secondStart - firstEnd
+            let clocksMatch = maps[0].count == 2 && NSArray(array: maps[0]).isEqual(to: maps[1])
+                && abs(firstStart - 1_000) < toleranceMS && abs(secondStart - 5_000) < toleranceMS
+                && abs(gap - 3_000) < toleranceMS
+            let details = clocksMatch ? "" : " (maps: \(maps))"
+            check(clocksMatch, "original clocks align and retain three-second gap" + details)
             let translation = tracks.first { $0["role"] as? String == "self_translation" }!
             check(translation["clock_status"] as? String == "unknown" && (translation["clock_map"] as? [Any])?.isEmpty == true && translation["sample_count"] as? Int == 24_000,
                   "translation PCM retained with explicitly unknown output clock")
