@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve subtitle timing when recognition returns overlapping fragments of the same speaker.
 - Remove inserted spaces between Japanese and Chinese translation fragments when both sides meet at local script or punctuation.
 - Keep Japanese voicing marks attached to their characters in subtitle exports.
 - Tag Hindi subtitles with their language in MP4 exports.

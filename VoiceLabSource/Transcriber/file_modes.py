@@ -186,6 +186,16 @@ def join_sentences(segments, gap_ms=1500):
             previous["words"] = previous.get("words", []) + segment.get("words", [])
         else:
             joined.append(segment)
+    # Overlapping recognizer chunks share one clock. Count their speech once
+    # without erasing pauses or the boundaries between touching spans.
+    for segment in joined:
+        spans = []
+        for start, end in sorted(segment["spans"]):
+            if spans and start < spans[-1][1]:
+                spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+            else:
+                spans.append((start, end))
+        segment["spans"] = spans
     return joined
 
 
