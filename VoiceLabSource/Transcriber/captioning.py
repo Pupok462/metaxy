@@ -17,7 +17,8 @@ PAUSE_MS = 450
 KANA_VOICING_MARKS = "\u3099\u309a"
 QUOTED_CJK_SENTENCE_END = re.compile(r"[。｡！？][」』”’]+$")
 CJK_OPENING_QUOTES = re.compile(r"( ?)([「『]+)$")
-HAN_OR_KANA = r"\u3040-\u30ff\u3400-\u9fff"
+BMP_HAN = r"\u3400-\u9fff"
+HAN_OR_KANA = r"\u3040-\u30ff" + BMP_HAN
 VARIATION_SELECTORS = r"\ufe00-\ufe0f\U000e0100-\U000e01ef"
 _BMP_HAN_OR_KANA = re.compile(rf"[{HAN_OR_KANA}]")
 _SUPPLEMENTARY_CHARACTERS = re.compile(r"[^\u0000-\uffff]")
@@ -67,16 +68,14 @@ def _canonical_spelling(text):
 def _display_tokens(text):
     # Languages without spaces still need bounded captions.
     end = 0
-    # Keep decomposed voicing marks with their base kana at caption boundaries.
-    unspaced = HAN_OR_KANA + r"\uac00-\ud7af"
-    voicing = rf"[{KANA_VOICING_MARKS}]*"
-    single = rf"[{unspaced}]{voicing}"
     han = re.escape(supplementary_han(text))
-    if han:
-        # A variation selector stays with the ideograph whose glyph it selects.
-        single = rf"[{han}][{VARIATION_SELECTORS}]*{voicing}|{single}"
-        unspaced += han
-    for match in re.finditer(rf"{single}|[^\s{unspaced}]+", text):
+    unspaced = HAN_OR_KANA + r"\uac00-\ud7af" + han
+    # Keep decomposed voicing marks with their base kana at caption boundaries.
+    voicing = rf"[{KANA_VOICING_MARKS}]*"
+    # A variation selector stays with the ideograph whose glyph it selects.
+    variant = rf"[{BMP_HAN}{han}][{VARIATION_SELECTORS}]+{voicing}"
+    single = rf"[{unspaced}]{voicing}"
+    for match in re.finditer(rf"{variant}|{single}|[^\s{unspaced}]+", text):
         yield match.group(), " " if match.start() > end else ""
         end = match.end()
 

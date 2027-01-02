@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep Han variation selectors attached to their characters in timed subtitle exports.
 - Split long Japanese and Chinese file cues at commas before supplementary Han characters.
 - Respect sentence breaks before supplementary Han characters when timing file translations.
 - Omit cues that round to zero duration in SRT and WebVTT subtitle exports.
