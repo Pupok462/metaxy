@@ -17,13 +17,23 @@ PAUSE_MS = 450
 KANA_VOICING_MARKS = "\u3099\u309a"
 QUOTED_CJK_SENTENCE_END = re.compile(r"[。｡！？][」』”’]+$")
 HAN_OR_KANA = r"\u3040-\u30ff\u3400-\u9fff"
-HAN_OR_KANA_BOUNDARY = re.compile(rf"[{HAN_OR_KANA}。｡！？」』][{HAN_OR_KANA}]")
+_BMP_HAN_OR_KANA = re.compile(rf"[{HAN_OR_KANA}]")
+
+
+def _is_han_or_kana(character):
+    if ord(character) <= 0xFFFF:
+        return _BMP_HAN_OR_KANA.fullmatch(character) is not None
+    return unicodedata.name(character, "").startswith((
+        "CJK UNIFIED IDEOGRAPH-", "CJK COMPATIBILITY IDEOGRAPH-",
+    ))
 
 
 def fragment_separator(left, right):
     """Join Han or kana after local script, sentence stops or closing corner quotes."""
-    boundary = left[-1:] + right[:1]
-    return "" if HAN_OR_KANA_BOUNDARY.fullmatch(boundary) else " "
+    if (left and right and (left[-1] in "。｡！？」』" or _is_han_or_kana(left[-1]))
+            and _is_han_or_kana(right[0])):
+        return ""
+    return " "
 
 
 def _canonical_casefold(text):
