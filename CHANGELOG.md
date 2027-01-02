@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Avoid adding spaces after Japanese and Chinese sentence stops when grouping transcript turns.
 - Preserve short clips when changing the pitch of a reused dubbing voice removes all audio.
 - Preserve quiet synthesized speech when dubbing files.
 - Keep speaker attribution ambiguous when two voices have equal coverage at a transcript boundary.

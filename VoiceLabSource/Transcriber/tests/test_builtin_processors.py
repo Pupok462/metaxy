@@ -181,7 +181,7 @@ class BuiltinTests(unittest.TestCase):
             ("음성", "재생.", "음성 재생."),
             ("One.", "Two.", "One. Two."),
             ("Metaxy", "字幕。", "Metaxy 字幕。"),
-            ("晴れ。", "明日は雨。", "晴れ。 明日は雨。"),
+            ("晴れ。", "明日は雨。", "晴れ。明日は雨。"),
         ):
             with self.subTest(left=left, right=right):
                 self.raw["segments"] = [

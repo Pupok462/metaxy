@@ -16,11 +16,12 @@ MAX_PHRASE_MS = 2600
 PAUSE_MS = 450
 KANA_VOICING_MARKS = "\u3099\u309a"
 QUOTED_CJK_SENTENCE_END = re.compile(r"[。｡！？][」』”’]+$")
-HAN_OR_KANA_BOUNDARY = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]{2}")
+HAN_OR_KANA = r"\u3040-\u30ff\u3400-\u9fff"
+HAN_OR_KANA_BOUNDARY = re.compile(rf"[{HAN_OR_KANA}。｡！？][{HAN_OR_KANA}]")
 
 
 def fragment_separator(left, right):
-    """Join adjacent Han or kana fragments without inserting a space."""
+    """Join Han or kana after local script or sentence punctuation without a space."""
     boundary = left[-1:] + right[:1]
     return "" if HAN_OR_KANA_BOUNDARY.fullmatch(boundary) else " "
 

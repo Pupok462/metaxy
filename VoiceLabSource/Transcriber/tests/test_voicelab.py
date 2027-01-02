@@ -434,6 +434,39 @@ class VoiceLabTests(unittest.TestCase):
         self.assertEqual([identifier for t in turns for identifier in t['segment_ids']], [s['id'] for s in segments])
         self.assertEqual(' '.join(t['text'] for t in turns), ' '.join(s['text'] for s in segments))
 
+    def test_transcript_turn_preserves_cjk_sentence_spacing(self):
+        cases = [
+            ('設定を保存しました。', '次の画面を開きます。', ''),
+            ('準備できた｡', 'つぎへ進もう｡', ''),
+            ('可以开始了吗？', '现在开始。', ''),
+            ('保存成功！', '现在关闭。', ''),
+            ('保存しました。', 'Open the next screen', ' '),
+        ]
+        for first, second, separator in cases:
+            with self.subTest(first=first, second=second):
+                fixture = json.loads(self.source.read_bytes())
+                fixture['tracks']['outgoing-original']['segments'] = [
+                    {'start': .1, 'end': .4, 'text': first},
+                    {'start': .5, 'end': .9, 'text': second},
+                ]
+                fixture['tracks']['incoming-original']['segments'] = []
+                self.source.write_text(json.dumps(fixture, ensure_ascii=False), encoding='utf-8')
+                self.run_processor()
+
+                result = json.loads((self.folder / 'transcript.json').read_bytes())
+                segments = result['segments']
+                self.assertEqual([(row['start_ms'], row['end_ms'], row['text_raw'], row['text'])
+                                  for row in segments],
+                                 [(1100, 1400, first, first), (1500, 1900, second, second)])
+                turn, = result['turns']
+                self.assertEqual(turn['segment_ids'], [row['id'] for row in segments])
+                self.assertEqual((turn['start_ms'], turn['end_ms']), (1100, 1900))
+                expected = first + separator + second
+                self.assertEqual(turn['text'], expected)
+                markdown = (self.folder / 'transcript.md').read_text(encoding='utf-8')
+                self.assertIn(f'[00:01–00:02] **Я**: {expected}\n', markdown)
+                self.assert_capture_unchanged()
+
     def test_word_timestamps_project_to_session_clock_without_spanning_capture_gap(self):
         manifest = V.read_manifest(self.folder)
         def recognize(words):
