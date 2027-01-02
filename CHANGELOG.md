@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep Japanese corner quotes with the sentence they open in file translation.
 - Keep subtitle line breaks stable around Han glyph variation selectors.
 - Avoid adding spaces inside names with Han variation selectors in Japanese and Chinese file translations.
 - Avoid inserting spaces after Han variation sequences when joining transcript and source subtitle fragments.

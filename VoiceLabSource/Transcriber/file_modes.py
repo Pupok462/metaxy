@@ -160,7 +160,7 @@ def load_segments(folder, *, raw=None):
 
 def _unspaced_sentence_boundary(text):
     han = re.escape(captioning.supplementary_han(text))
-    return rf"(?<=[。｡！？])(?=[{captioning.HAN_OR_KANA}{han}])"
+    return rf"(?<=[。｡！？])(?=[「『]*[{captioning.HAN_OR_KANA}{han}])"
 
 
 def join_sentences(segments, gap_ms=1500):
@@ -175,14 +175,23 @@ def join_sentences(segments, gap_ms=1500):
             cue_text = previous.get("cue_text", previous["text"])
             separator = captioning.fragment_separator(previous["text"], segment["text"])
             cue_separator = " "
-            if not separator:
-                # Insert a split hint only if the text between real boundaries needs it.
+            if not separator or cue_text.endswith(("「", "『")):
                 left_token = cue_text.rsplit(maxsplit=1)[-1]
                 right_token = segment["text"].split(maxsplit=1)[0]
-                boundary = _unspaced_sentence_boundary(left_token + right_token)
-                left_token = re.split(boundary, left_token)[-1]
-                right_token = re.split(boundary, right_token, maxsplit=1)[0]
-                if len(left_token) + len(right_token) <= MAX_CUE_CHARS:
+                token = left_token + right_token
+                junction = len(left_token)
+                start, end = 0, len(token)
+                # A sentence boundary may depend on characters on both sides of the join.
+                for match in re.finditer(_unspaced_sentence_boundary(token), token):
+                    if match.start() > junction:
+                        end = match.start()
+                        break
+                    start = match.start()
+                opening = token[start:junction]
+                if start and opening and not opening.strip("「『"):
+                    # An inferred space here would separate the quote from its speech.
+                    separator = cue_separator = ""
+                elif not separator and end - start <= MAX_CUE_CHARS:
                     cue_separator = ""
             # Source captions use clean text; cue construction can still split long joins.
             if "cue_text" in previous or cue_separator != separator:
