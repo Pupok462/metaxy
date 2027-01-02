@@ -37,7 +37,18 @@ enum MeetingRecordingImport {
         }
         return result
     }
-    static func prepare(_ selection: URL, root: URL = SessionRecording.root) throws -> ClosedCallRecording {
+    private static func convert(executable: URL, arguments: [String]) throws -> Bool {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+    }
+    static func prepare(_ selection: URL, root: URL = SessionRecording.root,
+                        externalFFmpeg: URL? = BundledRuntime.externalFFmpeg) throws -> ClosedCallRecording {
         let fm = FileManager.default
         let info = try selection.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey])
         guard info.isSymbolicLink != true else { throw CallError("Выбери сам файл или папку, а не символическую ссылку.") }
@@ -70,7 +81,7 @@ enum MeetingRecordingImport {
                 extensions.contains($0.pathExtension.lowercased())
             }
             guard audio.count == 1 else { throw CallError("В папке нужен manifest.json приложения или один аудиофайл. Для нескольких независимых записей выбирай файлы по одному.") }
-            return try prepare(audio[0], root: root)
+            return try prepare(audio[0], root: root, externalFFmpeg: externalFFmpeg)
         }
         guard info.isRegularFile == true else { throw CallError("Выбери аудиозапись или папку встречи.") }
         let checksum = try hash(selection)
@@ -94,18 +105,20 @@ enum MeetingRecordingImport {
             try fm.copyItem(at: selection, to: original)
             guard try hash(original) == checksum else { throw CallError("Исходный файл изменился во время импорта. Повтори после окончания записи.") }
             let wav = staging.appendingPathComponent("incoming-original.wav")
-            let converter = Process()
-            let ffmpeg = Bundle.main.resourceURL?.appendingPathComponent("TranscriberRuntime/ffmpeg")
-            if let ffmpeg, fm.isExecutableFile(atPath: ffmpeg.path) {
-                converter.executableURL = ffmpeg
-                converter.arguments = ["-nostdin", "-y", "-v", "error", "-i", original.path, "-map", "0:a:0", "-vn", "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", wav.path]
+            let ffmpegArguments = ["-nostdin", "-y", "-v", "error", "-i", original.path, "-map", "0:a:0",
+                                   "-vn", "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", wav.path]
+            let bundledFFmpeg = BundledRuntime.root?.appendingPathComponent("ffmpeg")
+            let converted: Bool
+            if let bundledFFmpeg, fm.isExecutableFile(atPath: bundledFFmpeg.path) {
+                converted = try convert(executable: bundledFFmpeg, arguments: ffmpegArguments)
+            } else if let externalFFmpeg, (try? convert(executable: externalFFmpeg, arguments: ffmpegArguments)) == true {
+                converted = true
             } else {
-                converter.executableURL = URL(fileURLWithPath: "/usr/bin/afconvert")
-                converter.arguments = ["-f", "WAVE", "-d", "LEI16@24000", "-c", "1", original.path, wav.path]
+                if fm.fileExists(atPath: wav.path) { try fm.removeItem(at: wav) }
+                converted = try convert(executable: URL(fileURLWithPath: "/usr/bin/afconvert"),
+                                        arguments: ["-f", "WAVE", "-d", "LEI16@24000", "-c", "1", original.path, wav.path])
             }
-            converter.standardOutput = FileHandle.nullDevice; converter.standardError = FileHandle.nullDevice
-            try converter.run(); converter.waitUntilExit()
-            guard converter.terminationStatus == 0 else { throw CallError("Не удалось прочитать аудиодорожку файла. Проверь, что файл содержит звук и не повреждён.") }
+            guard converted else { throw CallError("Не удалось прочитать аудиодорожку файла. Проверь, что файл содержит звук и не повреждён.") }
             let audio = try AVAudioFile(forReading: wav)
             let count = audio.length, duration = Double(count) * 1000 / 24000
             guard count > 0 else { throw CallError("Аудиозапись пустая.") }

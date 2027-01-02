@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Use separately installed FFmpeg when importing WebM and other media.
 - Keep subtitles and dubbing synchronized with delayed audio tracks in imported videos.
 - Split adjacent Japanese and Chinese sentences without spaces when translating files.
 - Export file subtitles from the original transcript when the cleanup status has an invalid structure.
