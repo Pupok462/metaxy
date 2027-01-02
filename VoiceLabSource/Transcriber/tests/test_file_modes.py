@@ -462,6 +462,24 @@ class TranslationContractTests(unittest.TestCase):
                 self.assertEqual(fm.translation_text(answer, "First and second.", target_language=language),
                                  first + second)
 
+    def test_translation_classifies_the_base_before_a_variation_selector(self):
+        for language, first, second, separator in (
+            ("ja", "葛\ufe00", "飾。", ""),
+            ("ja", "葛\U000e0100", "飾。", ""),
+            ("zh-Hans", "𠮷\U000e0100", "田。", ""),
+            ("ja", "☕\ufe0f", "です。", " "),
+            ("ja", "葛\U000e0100", "Metaxy", " "),
+            ("ja", "A\ufe00", "です。", " "),
+            ("ja", "。\ufe00", "次。", " "),
+            ("ja", "\ufe00", "次。", " "),
+            ("en", "葛\U000e0100", "飾。", " "),
+        ):
+            with self.subTest(language=language, first=first, second=second):
+                answer = json.dumps({"parts": [{"source": "First", "translation": first},
+                                                {"source": " and second.", "translation": second}]})
+                self.assertEqual(fm.translation_text(answer, "First and second.", target_language=language),
+                                 first + separator + second)
+
     def test_rejects_missing_reordered_or_changed_source(self):
         for source in ("Завтра обсудим план.", "Завтра обсудим план. Проверка диктовки.",
                        "Проверка. Завтра обсудим план."):
@@ -713,11 +731,13 @@ class RunTests(unittest.TestCase):
             ("ja", 'I read "Kokoro"', " yesterday.", "『こころ』", "を昨日読んだ。"),
             ("ja", "Maybe...", " later.", "たぶん…", "また今度。"),
             ("ja", "Yes", ", I can.", "はい", "、できます。"),
+            ("ja", "This is", " the place.", "葛\ufe00", "飾。"),
             ("zh-Hans", "Hello everyone,", " good morning.", "大家好，", "早上好。"),
             ("zh-Hans", "He said:", ' "Yes."', "他说：", "“好的”。"),
             ("zh-Hans", 'I read "Dream of the Red Chamber"', " yesterday.", "我读了《红楼梦》", "就在昨天。"),
             ("zh-Hans", "Maybe...", " later.", "也许……", "下次吧。"),
             ("zh-Hans", "Yes", ", I can.", "好", "，我能。"),
+            ("zh-Hans", "This is", " the place.", "𠮷\U000e0100", "田。"),
         )
         for language, source_first, source_second, first, second in cases:
             with self.subTest(language=language, first=first, second=second):
@@ -734,10 +754,18 @@ class RunTests(unittest.TestCase):
 
                 with patch.object(BackendClient, "generate", generate):
                     fm.run(self.root, processor_config=self._backend_config())
-                self.assertIn(first + second, (materials / f"Перевод.{language}.md").read_text(encoding="utf-8"))
-                srt = (materials / f"Субтитры.{language}.srt").read_text(encoding="utf-8")
-                caption_text = "".join(line for cue in srt.strip().split("\n\n") for line in cue.splitlines()[2:])
-                self.assertEqual(caption_text, first + second)
+                with self.subTest(format="markdown"):
+                    translation = (materials / f"Перевод.{language}.md").read_text(encoding="utf-8")
+                    self.assertIn(first + second, translation)
+                for extension in ("srt", "vtt"):
+                    with self.subTest(format=extension):
+                        captions = (materials / f"Субтитры.{language}.{extension}").read_text(encoding="utf-8")
+                        cues = captions.removeprefix("WEBVTT\n\n").strip().split("\n\n")
+                        header_lines = 2 if extension == "srt" else 1
+                        caption_text = "".join(
+                            line for cue in cues for line in cue.splitlines()[header_lines:]
+                        )
+                        self.assertEqual(caption_text, first + second)
 
     def test_translation_cache_revises_cjk_joins_only(self):
         _, segments, _ = fm.load_segments(self.root)
@@ -749,22 +777,28 @@ class RunTests(unittest.TestCase):
                 self.calls.clear()
                 self.job(modes=["translate"], target_language=language)
                 backend = fm.translation_backend(fm.read_job(self.root), self._backend_config())
-                old_inputs = {"cues": cues, "backend": backend, "target": language, "prompt": fm.PROMPT}
+                old_inputs = {"cues": cues, "backend": {k: v for k, v in backend.items() if k != "credential_env"},
+                              "target": language, "prompt": fm.PROMPT}
+                if language in ("ja", "zh-Hans"):
+                    old_inputs["join_revision"] = 1
                 old_key = fm._sha(json.dumps(old_inputs, sort_keys=True, ensure_ascii=False).encode())[:24]
                 old_cache = cache_root / f"translation-{old_key}.json"
                 old_texts = {cue["id"]: "legacy" for cue in cues}
-                old_cache.with_suffix(".partial").write_text(json.dumps(old_texts), encoding="utf-8")
+                old_partial = old_cache.with_suffix(".partial")
+                old_partial.write_text(json.dumps(old_texts), encoding="utf-8")
                 if complete:
                     old_cache.write_text(json.dumps({"target": language, "texts": old_texts}), encoding="utf-8")
+                old_files = {file: file.read_bytes() for file in (old_cache, old_partial) if file.exists()}
                 existing = set(cache_root.glob("*.json"))
                 self.run_job()
+                self.assertEqual(self.calls, [] if language == "en" else ["fake"])
+                for file, content in old_files.items():
+                    self.assertEqual(file.read_bytes(), content)
                 translation = self.root / "Материалы" / f"Перевод.{language}.md"
                 if language == "en":
-                    self.assertEqual(self.calls, [])
                     self.assertIn("legacy", translation.read_text(encoding="utf-8"))
                     continue
 
-                self.assertEqual(self.calls, ["fake"])
                 self.assertNotIn("legacy", translation.read_text(encoding="utf-8"))
                 current, = set(cache_root.glob("*.json")) - existing
                 texts = json.loads(current.read_bytes())["texts"]

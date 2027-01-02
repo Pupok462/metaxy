@@ -39,15 +39,19 @@ def supplementary_han(text):
                            if _is_han_or_kana(character)}))
 
 
+def last_base_character(text):
+    """Look past trailing variation selectors in nonempty text."""
+    edge = len(text) - 1
+    while edge > 0 and _VARIATION_SELECTOR.fullmatch(text[edge]):
+        edge -= 1
+    return text[edge]
+
+
 def fragment_separator(left, right):
     """Join Han or kana after local script, sentence stops or closing corner quotes."""
     if not left or not right or not _is_han_or_kana(right[0]):
         return " "
-    # Classify the base without dropping selectors from the original text.
-    edge = len(left) - 1
-    while edge > 0 and _VARIATION_SELECTOR.fullmatch(left[edge]):
-        edge -= 1
-    return "" if left[-1] in "。｡！？」』" or _is_han_or_kana(left[edge]) else " "
+    return "" if left[-1] in "。｡！？」』" or _is_han_or_kana(last_base_character(left)) else " "
 
 
 def _canonical_casefold(text):
