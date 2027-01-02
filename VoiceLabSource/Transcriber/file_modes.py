@@ -651,7 +651,10 @@ class Synthesizer:
             pcm = array.array("h")
             pcm.frombytes(_post(url, body, {"xi-api-key": self.key}))
             write_wav(target, pcm)
-        samples = trim_silence(to_pcm(target))
+        samples = to_pcm(target)
+        if not any(samples):
+            raise FileModeError("Озвучка вернула аудио без звука.")
+        samples = trim_silence(samples)
         return shift_pitch(samples, self.pitch[speaker]) if speaker in self.pitch else samples
 
 
