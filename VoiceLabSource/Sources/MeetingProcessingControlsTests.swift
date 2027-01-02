@@ -37,6 +37,10 @@ import Foundation
             check(automatic.language == "auto" && automatic.stt?.locale == "auto" && automatic.stt?.incomingLocale == "auto", "file ASR automatically detects the source language")
             check(automatic.stt?.adapter == .whisperCLI && automatic.stt?.model == "auto", "automatic imports use the bundled multilingual recognizer with its available model")
             let automaticEnvironment = try automatic.childEnvironment(allowsCloud: false, inherited: [:], credential: { _ in nil })
+            let customEnvironment = try automatic.childEnvironment(allowsCloud: false, inherited: ["PATH": ":relative:/usr/bin"], credential: { _ in nil })
+            check(automaticEnvironment["PATH"] == "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+                  && customEnvironment["PATH"] == "/opt/homebrew/bin:/usr/local/bin::relative:/usr/bin",
+                  "tool search preserves default and custom child PATH values")
             let automaticSTT = try JSONDecoder().decode(STTConfiguration.self, from: Data(automaticEnvironment["METAXY_STT_CONFIG"]!.utf8))
             check(automaticSTT.model == "auto" && automaticSTT.incomingLocale == "auto", "automatic file recognition passes launch validation and reaches the child process")
             check(callConfig.stt?.adapter == .appleSpeech && callConfig.stt?.incomingLocale == "en-US", "automatic file recognition leaves the call connection unchanged")
@@ -101,6 +105,9 @@ import Foundation
                         check(try MeetingRecordingImport.hash(encoded) == before, format + " source preserved")
                     }
                 }
+            } else {
+                try externalFFmpegFallback(root: root, audio: original)
+                try externalWebMImport(root: root, audio: original)
             }
             check(try MeetingRecordingImport.prepare(imported.directory, root: library) == imported, "existing library session processes in place")
             let unknown = root.appendingPathComponent("ambiguous")
@@ -152,6 +159,86 @@ import Foundation
             check(!file.prepare([root.appendingPathComponent("another.mp4")], hq: hq) && file.file == original,
                   "selecting another file cannot replace an in-flight import")
         } catch { check(false, "unexpected fixture error: " + error.localizedDescription) }
+    }
+
+    private static func externalFFmpegFallback(root: URL, audio: URL) throws {
+        let fm = FileManager.default
+        let folder = root.appendingPathComponent("fallback-input")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fm.copyItem(at: audio, to: folder.appendingPathComponent("source.wav"))
+        let failingFFmpeg = root.appendingPathComponent("failing-ffmpeg")
+        try """
+        #!/bin/sh
+        for argument; do output="$argument"; done
+        printf 'partial WAV' > "$output" && printf 'attempted' > "$0.attempted"
+        exit 1
+
+        """.write(to: failingFFmpeg, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: failingFFmpeg.path)
+
+        let fallback = try MeetingRecordingImport.prepare(folder, root: root.appendingPathComponent("fallback-library"),
+                                                          externalFFmpeg: failingFFmpeg)
+        let native = try MeetingRecordingImport.prepare(audio, root: root.appendingPathComponent("native-library"),
+                                                        externalFFmpeg: nil)
+        let unlaunchable = try MeetingRecordingImport.prepare(audio, root: root.appendingPathComponent("launch-failure-library"),
+                                                              externalFFmpeg: root.appendingPathComponent("missing-ffmpeg"))
+        let wav = "incoming-original.wav"
+        let nativeHash = try MeetingRecordingImport.hash(native.directory.appendingPathComponent(wav))
+        SelfTests.assert(native.complete && abs(native.duration - 1) < 0.01,
+                         "Meeting controls: service-only app imports WAV without FFmpeg")
+        SelfTests.assert(try fallback.complete && fallback.duration == native.duration
+                         && fm.fileExists(atPath: failingFFmpeg.path + ".attempted")
+                         && MeetingRecordingImport.hash(fallback.directory.appendingPathComponent(wav)) == nativeHash,
+                         "Meeting controls: failed external FFmpeg falls back to native WAV conversion after partial output")
+        SelfTests.assert(try unlaunchable.complete && unlaunchable.duration == native.duration
+                         && MeetingRecordingImport.hash(unlaunchable.directory.appendingPathComponent(wav)) == nativeHash,
+                         "Meeting controls: external FFmpeg launch failure falls back to native WAV conversion")
+    }
+
+    private static func externalWebMImport(root: URL, audio: URL) throws {
+        let fm = FileManager.default
+        let searchPath = ["/opt/homebrew/bin", "/usr/local/bin"]
+            + (ProcessInfo.processInfo.environment["PATH"] ?? "").components(separatedBy: ":")
+        guard let ffmpeg = searchPath.filter({ $0.hasPrefix("/") })
+            .map({ URL(fileURLWithPath: $0).appendingPathComponent("ffmpeg") })
+            .first(where: { fm.isExecutableFile(atPath: $0.path) && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == false }) else {
+            print("SKIP: External WebM import requires FFmpeg")
+            return
+        }
+        let source = root.appendingPathComponent("external-ffmpeg.webm")
+        let encoder = Process()
+        encoder.executableURL = ffmpeg
+        encoder.arguments = ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:s=160x90:r=10:d=1",
+                             "-i", audio.path, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libvpx-vp9", "-c:a", "libopus", source.path]
+        encoder.standardOutput = FileHandle.nullDevice
+        encoder.standardError = FileHandle.nullDevice
+        do {
+            try encoder.run()
+        } catch {
+            print("SKIP: External WebM import requires a runnable FFmpeg encoder")
+            return
+        }
+        encoder.waitUntilExit()
+        guard encoder.terminationStatus == 0 else {
+            print("SKIP: External WebM import requires the FFmpeg VP9 and Opus encoders")
+            return
+        }
+        let hash = try MeetingRecordingImport.hash(source)
+        let recording: ClosedCallRecording
+        do {
+            recording = try MeetingRecordingImport.prepare(source, root: root.appendingPathComponent("webm-library"))
+        } catch {
+            SelfTests.assert(false, "Meeting controls: service-only app imports WebM with external FFmpeg (\(error.localizedDescription))")
+            return
+        }
+        let manifest = try TranscriptHQDocument.json(recording.directory.appendingPathComponent("manifest.json")).0
+        let track = (manifest["tracks"] as? [[String: Any]])?.first
+        SelfTests.assert(recording.complete && abs(recording.duration - 1) < 0.05 && track?["sample_rate"] as? Int == 24000
+                         && track?["channels"] as? Int == 1 && track?["sample_format"] as? String == "pcm_s16le",
+                         "Meeting controls: service-only app imports WebM with external FFmpeg as 24 kHz mono PCM")
+        let preserved = try MeetingRecordingImport.hash(recording.directory.appendingPathComponent("Исходник.webm"))
+        SelfTests.assert(try MeetingRecordingImport.hash(source) == hash && preserved == hash,
+                         "Meeting controls: external FFmpeg preserves the selected WebM and its saved copy")
     }
 
     /// Runs the exact manual-import controller and packaged local ASR. The LLM

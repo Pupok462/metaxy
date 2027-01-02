@@ -139,7 +139,7 @@ struct TranscriptHQConfiguration: Sendable {
         var environment = inherited.filter { allowed.contains($0.key) }
         environment["PYTHONUNBUFFERED"] = "1"
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
-        environment["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", environment["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        environment["PATH"] = BundledRuntime.toolPATH(inherited: environment["PATH"])
         guard ["sherpaONNX", "command", "disabled"].contains(diarization.adapter) else {
             throw CallError("Некорректная настройка разделения голосов.")
         }
