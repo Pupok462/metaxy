@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import array
 import asyncio
+from contextlib import ExitStack
 import hashlib
 from html import escape
 import json
@@ -780,11 +781,24 @@ def mux_subtitles(original, subtitle, target, language, burn, duration_ms=0, rep
                 if _burn_video(base + codec + audio, temp, duration_ms, report) == 0:
                     return
             raise FileModeError("Не удалось встроить субтитры в видео.")
-    base = [ff, "-nostdin", "-y", "-v", "error", "-i", str(original), "-i", str(subtitle),
-            "-map", "0:V:0", "-map", "0:a?", "-map", "1:0", "-c:s", "mov_text",
-            "-metadata:s:s:0", f"language={_iso639_2(language)}"]
-    _encode(base + ["-c:v", "copy", "-c:a", "aac", str(target)],
-            base + ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-c:a", "aac", str(target)])
+    # Decode the SRT dialogue as plain text so literal <b> and similar tags survive.
+    subtitle = Path(subtitle)
+    text = subtitle.read_bytes().decode("utf-8")
+    # Skip a no-op ASS override between the characters of each literal escape.
+    # An opening brace before a line ending also needs protection: the decoder
+    # converts that line ending to \N.
+    protected = re.sub(r"\{(?=[\\\r\n])|\\(?=[nN])", lambda match: match[0] + r"{\q2}", text)
+    with ExitStack() as scratch:
+        if protected != text:
+            directory = scratch.enter_context(tempfile.TemporaryDirectory())
+            subtitle = Path(directory) / "subs.srt"
+            _write(subtitle, protected)
+        base = [ff, "-nostdin", "-y", "-v", "error", "-i", str(original),
+                "-c:s", "text", "-keep_ass_markup", "1", "-i", str(subtitle),
+                "-map", "0:V:0", "-map", "0:a?", "-map", "1:0", "-c:s", "mov_text",
+                "-metadata:s:s:0", f"language={_iso639_2(language)}"]
+        _encode(base + ["-c:v", "copy", "-c:a", "aac", str(target)],
+                base + ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-c:a", "aac", str(target)])
 
 
 def mix_dub(original, dub_wav, target, original_volume, video, *, offset_ms=0):

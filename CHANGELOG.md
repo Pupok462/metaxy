@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve literal text that resembles markup in MP4 subtitle tracks.
 - Use separately installed FFmpeg when importing WebM and other media.
 - Keep subtitles and dubbing synchronized with delayed audio tracks in imported videos.
 - Split adjacent Japanese and Chinese sentences without spaces when translating files.
