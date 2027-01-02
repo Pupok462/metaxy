@@ -14,6 +14,7 @@ VERSION = "captions-1"
 MAX_WORDS = 6
 MAX_PHRASE_MS = 2600
 PAUSE_MS = 450
+KANA_VOICING_MARKS = "\u3099\u309a"
 HAN_OR_KANA_BOUNDARY = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]{2}")
 
 
@@ -45,7 +46,9 @@ def _canonical_spelling(text):
 def _display_tokens(text):
     # Languages without spaces still need bounded captions.
     end = 0
-    for match in re.finditer(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]|[^\s\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+", text):
+    # Keep decomposed voicing marks with their base kana at caption boundaries.
+    unspaced = r"\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af"
+    for match in re.finditer(rf"[{unspaced}][{KANA_VOICING_MARKS}]*|[^\s{unspaced}]+", text):
         yield match.group(), " " if match.start() > end else ""
         end = match.end()
 
@@ -146,7 +149,8 @@ def font_size(width, height):
 def advance(text):
     """Conservative glyph budget; libass must not auto-wrap a third line."""
     return sum(1.05 if unicodedata.east_asian_width(c) in ("W", "F") else
-               .35 if c.isspace() else .8 if c.isupper() else .7 for c in text)
+               .35 if c.isspace() else .8 if c.isupper() else .7
+               for c in text if c not in KANA_VOICING_MARKS)
 
 
 def _join_words(words):
