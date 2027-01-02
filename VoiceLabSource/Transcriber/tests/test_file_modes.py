@@ -255,6 +255,55 @@ class CueTests(unittest.TestCase):
                     self.assertNotIn("cue_text", joined)
                     self.assertEqual([cue["text"] for cue in cues], expected)
 
+    def test_fragment_joins_respect_sentence_boundaries_before_corner_quotes(self):
+        sentence = "今日は駅前の図書館で借りた本を読みました。"
+        quote_start = "𠮷" + "本" * 42
+        quote_end = "日" * 38 + "。"
+        quote = quote_start + quote_end
+        short_quote = quote_start + quote_end[2:]
+        for label, fragments, expected, hint in (
+            ("single", (sentence + "「", quote + "」"), sentence + "「" + quote + "」", None),
+            ("double", (sentence + "『", quote + "』"), sentence + "『" + quote + "』", None),
+            ("nested", (sentence + "「", "『" + short_quote + "』」"), sentence + "「『" + short_quote + "』」", None),
+            ("left", (sentence + "「" + quote_start, "日" * 10 + "。」"),
+             sentence + "「" + quote_start + "日" * 10 + "。」", None),
+            ("right", ("本" * 20, sentence + "「" + quote + "」"),
+             "本" * 20 + sentence + "「" + quote + "」", None),
+            ("long", (sentence + "「", quote_start, "日" + quote_end + "」"),
+             sentence + "「" + quote_start + "日" + quote_end + "」",
+             sentence + "「" + quote_start + " " + "日" + quote_end + "」"),
+            ("mid_sentence", ("彼は「", "明日は晴れと答えた」"), "彼は「 明日は晴れと答えた」", None),
+            ("latin", (sentence + "「", "OpenAI」と読みました。"), sentence + "「 OpenAI」と読みました。", None),
+        ):
+            with self.subTest(case=label):
+                segments = [
+                    {"id": f"s{i}", "speaker_id": "p1", "start_ms": i * 4000,
+                     "end_ms": (i + 1) * 4000, "text": text, "spans": []}
+                    for i, text in enumerate(fragments)
+                ]
+
+                joined, = fm.join_sentences(segments)
+
+                self.assertEqual(joined["text"], expected)
+                self.assertEqual(joined.get("cue_text"), hint)
+                cues = fm.make_cues([joined])
+                self.assertTrue(all(len(cue["text"]) <= fm.MAX_CUE_CHARS for cue in cues))
+                if label in ("single", "double", "nested", "left", "right", "long"):
+                    source_end = expected.index("。") + 1
+                    self.assertEqual(cues[0]["text"], expected[:source_end])
+                    self.assertIn(cues[1]["text"][0], "「『")
+                    self.assertEqual("".join(cue["text"] for cue in cues), expected)
+
+    def test_short_quoted_cjk_sentence_boundary_keeps_unspaced_text(self):
+        text = "田中さんは答えた。「明日は晴れます。」"
+        segment = {"id": "s1", "speaker_id": "p1", "start_ms": 1000, "end_ms": 5000,
+                   "text": text, "spans": [(1000, 5000)]}
+
+        cue, = fm.make_cues([segment])
+
+        self.assertEqual(cue["text"], text)
+        self.assertEqual((cue["start_ms"], cue["end_ms"]), (1000, 5000))
+
     def test_cjk_sentence_boundary_keeps_existing_spaces(self):
         for separator in (" ", "\u3000"):
             with self.subTest(separator=separator):
@@ -642,6 +691,35 @@ class RunTests(unittest.TestCase):
                                  [(1000, boundary), (boundary, 17000)])
                 markdown = (self.root / "Материалы" / produced[0]).read_text(encoding="utf-8")
                 self.assertIn(f"[{timecode}] **p1:** Clause 2\n", markdown)
+
+    def test_translation_preserves_sentence_boundary_before_corner_quotes(self):
+        first = ("昨日は駅前の図書館で新しい資料を借りてから、"
+                 "会議の準備に必要な書類を担当の先生と一緒に確認しました。")
+        quote = ("𠮷田さんには明日の朝から駅近くの会場に向かっていただき、"
+                 "初めて訪れる参加者のために入り口で案内を担当してほしいです。")
+        self.job(modes=["translate"], target_language="en", source_language="ja")
+        for opening, closing, boundary in (("", "", 8418), ("「", "」", 8286), ("『", "』", 8286)):
+            with self.subTest(opening=opening):
+                expected = [first, opening + quote + closing]
+                transcript = {"session_id": "s", "segments": [
+                    {"id": "incoming-original-1", "speaker_id": "p1",
+                     "text": "".join(expected), "start_ms": 1000, "end_ms": 17000},
+                ]}
+                (self.root / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
+                received = []
+
+                async def translate(cues, *_):
+                    received.extend(cues)
+                    return {cue["id"]: f"Sentence {i}" for i, cue in enumerate(cues, 1)}
+
+                produced = fm.run(self.root, translate=translate, processor_config=self._backend_config())
+
+                self.assertEqual(produced, ["Перевод.en.md"])
+                self.assertEqual([cue["text"] for cue in received], expected)
+                self.assertEqual([(cue["start_ms"], cue["end_ms"]) for cue in received],
+                                 [(1000, boundary), (boundary, 17000)])
+                markdown = (self.root / "Материалы" / produced[0]).read_text(encoding="utf-8")
+                self.assertIn("[00:00:08] **p1:** Sentence 2\n", markdown)
 
     def test_japanese_source_subtitles(self):
         manifest_path = self.root / "manifest.json"
