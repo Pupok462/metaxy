@@ -771,6 +771,57 @@ class RunTests(unittest.TestCase):
                 _, joined, _ = fm.load_segments(self.root)
                 self.assertEqual([row["text"] for row in joined], [first + mark + tail])
 
+    def test_file_translation_keeps_closing_brackets_with_the_preceding_cue(self):
+        body = ("駅前の図書館で借りた本を読み終えてから町内会の資料と午後に開かれる会議の"
+                "議事録を整理し、参加者全員に明日の集合時間と持ち物を連絡しておきます")
+        chinese = "会议资料整理完成后请确认会议参加人员姓名并通知负责人" * 3
+        head = "駅で待ち合わせて移動します、"
+        near_limit = ("資料を確認して担当者に連絡します" * 5)[:83 - len(head)]
+        unbroken = "（" + near_limit + "資料を忘れずに確認しておく"
+        tail = "PDFの資料を開いて最後のページを確認してください。"
+        spaced_tail = "PDFの議事録を開いて参加者の一覧を確認してください。"
+        han_tail = "𠮷田さんに議事録を渡します。"
+        cases = [
+            ("ja", "（" + body, "。）", han_tail, ["（" + body + "。）", han_tail]),
+            ("ja", "「（" + body, "！）」", tail, ["「（" + body + "！）」", tail]),
+            ("zh", "【" + chinese, "。】", tail, ["【" + chinese + "。】", tail]),
+            ("ja", head + near_limit, "。）", tail, [head, near_limit + "。）", tail]),
+            ("ja", head + near_limit, "。）", " " + spaced_tail, [head, near_limit + "。）", spaced_tail]),
+            ("ja", unbroken, "。）", tail, [unbroken + "。）", tail]),
+            ("ja", "「" + body, "。」", tail, ["「" + body + "。」", tail]),
+            ("ja", "別紙参照（外部資料", "。）", "公開済みです。", ["別紙参照（外部資料。）公開済みです。"]),
+        ]
+        for opening, closing in zip("([｛{［（〈《〔〖〘〚｢", ")]｝}］）〉》〕〗〙〛｣"):
+            cases.append(("ja", opening + body, "。" + closing, tail,
+                          [opening + body + "。" + closing, tail]))
+        for language, first, punctuation, following, expected in cases:
+            with self.subTest(language=language, punctuation=punctuation, first_length=len(first),
+                              following=following):
+                self.job(modes=["translate"], target_language="en", source_language=language)
+                transcript = {"session_id": "s", "segments": [
+                    {"id": "s1", "speaker_id": "p1", "text": first,
+                     "start_ms": 1000, "end_ms": 4000},
+                    {"id": "s2", "speaker_id": "p1", "text": punctuation + following,
+                     "start_ms": 4100, "end_ms": 7100},
+                ]}
+                (self.root / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False),
+                                                          encoding="utf-8")
+                received = []
+
+                async def translate(cues, *_):
+                    received.extend(cues)
+                    return {cue["id"]: f"Sentence {i}" for i, cue in enumerate(cues, 1)}
+
+                self.assertEqual(fm.run(self.root, translate=translate, processor_config=self._backend_config()),
+                                 ["Перевод.en.md"])
+                self.assertEqual([cue["text"] for cue in received], expected)
+                self.assertEqual(received[0]["start_ms"], 1000)
+                self.assertEqual(received[-1]["end_ms"], 7100)
+                self.assertTrue(all(left["end_ms"] <= right["start_ms"]
+                                    for left, right in zip(received, received[1:])))
+                _, joined, _ = fm.load_segments(self.root)
+                self.assertEqual([row["text"] for row in joined], [first + punctuation + following])
+
     def test_japanese_source_subtitles(self):
         manifest_path = self.root / "manifest.json"
         manifest = json.loads(manifest_path.read_text())

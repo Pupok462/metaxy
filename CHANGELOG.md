@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep closing brackets with preceding Japanese and Chinese punctuation when splitting file translation cues.
 - Keep split Japanese and Chinese sentence-ending punctuation with the preceding text in file exports and transcript turns.
 - Keep Japanese corner quotes with the sentence they open in file translation.
 - Keep subtitle line breaks stable around Han glyph variation selectors.
