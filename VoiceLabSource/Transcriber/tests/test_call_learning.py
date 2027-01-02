@@ -76,6 +76,43 @@ class CallLearningTests(unittest.TestCase):
                 self.assertEqual(index["files"][transcript_export.name],
                                  hashlib.sha256(transcript_export.read_bytes()).hexdigest())
 
+    def test_archive_link_does_not_skip_current_call_export(self):
+        for destination_exists in (False, True):
+            with self.subTest(destination_exists=destination_exists), tempfile.TemporaryDirectory(dir=self.root) as folder:
+                root = Path(folder)
+                raw = root / self.path.name
+                raw.write_bytes(self.before)
+                publish(root, [])
+                materials = root / "Материалы"
+                summary = materials / "Итоги и речь.md"
+                previous_summary = summary.read_bytes()
+                archive = materials / "Архив"
+                archive.mkdir()
+                digest = hashlib.sha256(previous_summary).hexdigest()
+                link = archive / f"Итоги и речь-{digest}.md"
+                destination = archive / "previous-copy.md"
+                if destination_exists:
+                    destination.write_bytes(b"existing archive copy")
+                link.symlink_to(destination.name)
+                transcript_export = materials / "Транскрипт.md"
+                transcript_export.unlink()
+
+                publish(root, [], call=True)
+
+                self.assertIn("да договорились", transcript_export.read_text())
+                self.assertEqual(raw.read_bytes(), self.before)
+                self.assertEqual(summary.read_bytes(), previous_summary)
+                self.assertEqual(link.readlink(), Path(destination.name))
+                if destination_exists:
+                    self.assertEqual(destination.read_bytes(), b"existing archive copy")
+                else:
+                    self.assertFalse(destination.exists())
+                index = json.loads((materials / ".exports.json").read_bytes())
+                self.assertEqual(index["pipeline"], "call-v1")
+                self.assertNotIn(summary.name, index["files"])
+                self.assertEqual(index["files"][transcript_export.name],
+                                 hashlib.sha256(transcript_export.read_bytes()).hexdigest())
+
     def test_translation_review_reads_context_without_clean_or_custom_processors(self):
         self.translations()
         script = '''import json,sys
