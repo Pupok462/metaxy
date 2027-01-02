@@ -47,6 +47,7 @@ TRANSLATION_PROVIDERS = ("auto", "backend", "none")
 MAX_CUE_CHARS = 84
 MAX_CUE_MS = 7000
 HAN_NUMERALS = "〇零一二三四五六七八九十百千万萬亿億两兩"
+LEADING_CJK_STOP = re.compile(rf"[{captioning.CJK_SENTENCE_STOPS}]+[」』”’]*")
 MAX_SPEEDUP = 1.6
 LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]{2,4})?")
 LANGUAGE_NAMES = {
@@ -173,11 +174,12 @@ def join_sentences(segments, gap_ms=1500):
                 and segment["start_ms"] - previous["end_ms"] <= gap_ms
                 and not re.search(r"[.!?…。｡！？»\"]$", previous["text"])):
             cue_text = previous.get("cue_text", previous["text"])
-            separator = captioning.fragment_separator(previous["text"], segment["text"])
+            cue_fragment = segment["text"]
+            separator = captioning.fragment_separator(previous["text"], cue_fragment)
             cue_separator = " "
             if not separator or cue_text.endswith(("「", "『")):
                 left_token = cue_text.rsplit(maxsplit=1)[-1]
-                right_token = segment["text"].split(maxsplit=1)[0]
+                right_token = cue_fragment.split(maxsplit=1)[0]
                 token = left_token + right_token
                 junction = len(left_token)
                 start, end = 0, len(token)
@@ -191,12 +193,19 @@ def join_sentences(segments, gap_ms=1500):
                 if start and opening and not opening.strip("「『"):
                     # An inferred space here would separate the quote from its speech.
                     separator = cue_separator = ""
+                elif leading_stop := LEADING_CJK_STOP.match(right_token):
+                    cue_separator = ""
+                    stop_end = leading_stop.end()
+                    if end - start > MAX_CUE_CHARS and end > junction + stop_end:
+                        # Keep a width hint after the punctuation when no sentence boundary is there.
+                        cue_fragment = cue_fragment[:stop_end] + " " + cue_fragment[stop_end:]
                 elif not separator and end - start <= MAX_CUE_CHARS:
                     cue_separator = ""
             # Source captions use clean text; cue construction can still split long joins.
-            if "cue_text" in previous or cue_separator != separator:
-                previous["cue_text"] = cue_text + cue_separator + segment["text"]
             previous["text"] += separator + segment["text"]
+            cue_text += cue_separator + cue_fragment
+            if cue_text != previous["text"]:
+                previous["cue_text"] = cue_text
             previous["end_ms"] = max(previous["end_ms"], segment["end_ms"])
             previous["spans"] = previous["spans"] + segment["spans"]
             previous["words"] = previous.get("words", []) + segment.get("words", [])

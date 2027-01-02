@@ -116,6 +116,14 @@ class CueTests(unittest.TestCase):
                 self.assertEqual(joined["spans"], [(100, 1000), (1100, 1800)])
                 self.assertEqual(joined["words"], segments[0]["words"] + segments[1]["words"])
 
+    def test_leading_cjk_sentence_stop_does_not_cross_speakers_or_a_long_pause(self):
+        first = {"speaker_id": "p1", "start_ms": 100, "end_ms": 1000, "text": "今日は晴れ", "spans": []}
+        second = {"speaker_id": "p1", "start_ms": 1000, "end_ms": 3500, "text": "。明日は雨です。", "spans": []}
+        for following in (dict(second, speaker_id="p2"), dict(second, start_ms=2501)):
+            with self.subTest(following=following):
+                self.assertEqual([row["text"] for row in fm.join_sentences([first, following])],
+                                 [first["text"], following["text"]])
+
     def test_unspaced_joins_preserve_file_cue_width(self):
         quote = "日" * (fm.MAX_CUE_CHARS // 2 - len("「はい」")) + "「はい」"
         variant = "日" * (fm.MAX_CUE_CHARS // 2 - len("葛\U000e0100")) + "葛\U000e0100"
@@ -721,6 +729,48 @@ class RunTests(unittest.TestCase):
                 markdown = (self.root / "Материалы" / produced[0]).read_text(encoding="utf-8")
                 self.assertIn("[00:00:08] **p1:** Sentence 2\n", markdown)
 
+    def test_translation_attaches_leading_cjk_sentence_stop(self):
+        long = "今日の議事録を整理します" * 8
+        short = "今日の議事録を整理します" * 6
+        latin = "PDFの見積書を次回までに確認してください。"
+        self.job(modes=["translate"], target_language="en", source_language="ja")
+        for first, mark, tail in (
+            (long, "。", "その後で確認してください。"),
+            (short, "。", latin),
+            (short, "。", "2026年の見積書を次回までに確認してください。"),
+            (short, "！？", latin),
+            ("「" + short, "。」", latin),
+            (long, "。", " 次回までに見積書を確認してください。"),
+            (long, "。", ""),
+        ):
+            with self.subTest(mark=mark, tail=tail):
+                transcript = {"session_id": "s", "segments": [
+                    {"id": "s1", "speaker_id": "p1", "text": first,
+                     "start_ms": 1000, "end_ms": 4000},
+                    {"id": "s2", "speaker_id": "p1", "text": mark + tail,
+                     "start_ms": 4100, "end_ms": 7100},
+                ]}
+                (self.root / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False),
+                                                          encoding="utf-8")
+                received = []
+
+                async def translate(cues, *_):
+                    received.extend(cues)
+                    return {cue["id"]: f"Sentence {i}" for i, cue in enumerate(cues, 1)}
+
+                self.assertEqual(fm.run(self.root, translate=translate, processor_config=self._backend_config()),
+                                 ["Перевод.en.md"])
+                expected = [first + mark]
+                if tail:
+                    expected.append(tail.lstrip())
+                self.assertEqual([cue["text"] for cue in received], expected)
+                self.assertEqual(received[0]["start_ms"], 1000)
+                self.assertEqual(received[-1]["end_ms"], 7100)
+                if tail:
+                    self.assertLessEqual(received[0]["end_ms"], received[1]["start_ms"])
+                _, joined, _ = fm.load_segments(self.root)
+                self.assertEqual([row["text"] for row in joined], [first + mark + tail])
+
     def test_japanese_source_subtitles(self):
         manifest_path = self.root / "manifest.json"
         manifest = json.loads(manifest_path.read_text())
@@ -729,7 +779,14 @@ class RunTests(unittest.TestCase):
         transcript_path = self.root / "transcript.json"
         transcript = json.loads(transcript_path.read_text())
         self.job(modes=["subtitles"], subtitles={"language": "source"})
-        for first, second in (("今日", "は晴れ。"), ("葛\U000e0100", "飾です")):
+        for first, second in (
+            ("今日", "は晴れ。"),
+            ("葛\U000e0100", "飾です"),
+            ("晴れ", "。午後"),
+            ("今日は晴れ", "｡"),
+            ("葛\U000e0100", "？"),
+            ("東京", "！"),
+        ):
             with self.subTest(first=ascii(first)):
                 transcript["segments"] = [
                     {"id": "incoming-original-1", "start_ms": 100, "end_ms": 1000, "speaker_id": "p1", "text": first},
