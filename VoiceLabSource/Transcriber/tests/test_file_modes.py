@@ -1222,6 +1222,39 @@ class RunTests(unittest.TestCase):
         track = fm.read_wav(self.root / "Материалы" / "Только голос.en.wav")
         self.assertEqual(max(map(abs, track)), 100)
 
+    def test_local_voice_command_preserves_placeholder_like_paths(self):
+        recording = self.root / "Recordings {language}"
+        recording.mkdir()
+        for name in ("incoming-original.wav", "transcript.json"):
+            (self.root / name).rename(recording / name)
+        manifest = json.loads((self.root / "manifest.json").read_bytes())
+        manifest["original_import"] = {"file": "incoming-original.wav", "name": "Fixture.wav"}
+        (recording / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        voice = self.root / "voice.wav"
+        fm.write_wav(voice, tone(0.5))
+        script = """
+import shutil
+import sys
+from pathlib import Path
+
+voice, text_file, output, language = sys.argv[1:]
+assert language == "en"
+assert all("Recordings {" + "language}" in Path(path).parts for path in (text_file, output))
+assert Path(text_file).read_text(encoding="utf-8").startswith("EN ")
+shutil.copyfile(voice, output)
+"""
+        self.root = recording
+        self.job(modes=["dub"], target_language="en", voice={
+            "provider": "auto",
+            "command": [sys.executable, "-c", script, str(voice), "{text_file}", "{output}", "{language}"],
+        })
+
+        produced = fm.run(self.root, translate=self.translate, processor_config=self._backend_config())
+
+        self.assertIn("Fixture · озвучка en.m4a", produced)
+        track = fm.read_wav(self.root / "Материалы" / "Только голос.en.wav")
+        self.assertEqual(max(map(abs, track)), 4000)
+
     def test_translation_requires_a_provider(self):
         self.job(modes=["translate"], target_language="en", translation={"provider": "none"})
         with self.assertRaises(fm.FileModeError):
