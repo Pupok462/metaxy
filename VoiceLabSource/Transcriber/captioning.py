@@ -15,6 +15,7 @@ MAX_WORDS = 6
 MAX_PHRASE_MS = 2600
 PAUSE_MS = 450
 KANA_VOICING_MARKS = "\u3099\u309a"
+CJK_SENTENCE_STOPS = "。｡！？"
 QUOTED_CJK_SENTENCE_END = re.compile(r"[。｡！？][」』”’]+$")
 CJK_OPENING_QUOTES = re.compile(r"( ?)([「『]+)$")
 BMP_HAN = r"\u3400-\u9fff"
@@ -48,8 +49,12 @@ def last_base_character(text):
 
 
 def fragment_separator(left, right):
-    """Join Han or kana after local script, sentence stops or closing corner quotes."""
-    if not left or not right or not _is_han_or_kana(right[0]):
+    """Choose spacing for adjacent transcript fragments, including CJK sentence stops."""
+    if not left or not right:
+        return " "
+    if right[0] in CJK_SENTENCE_STOPS:
+        return ""
+    if not _is_han_or_kana(right[0]):
         return " "
     return "" if left[-1] in "。｡！？」』" or _is_han_or_kana(last_base_character(left)) else " "
 

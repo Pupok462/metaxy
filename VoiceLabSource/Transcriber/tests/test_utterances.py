@@ -114,6 +114,20 @@ class TurnTests(unittest.TestCase):
         self.assertEqual(turn['text'], '「はい」𠮷田です。')
         self.assertEqual(turn['segment_ids'], ['a', 'b', 'c'])
 
+    def test_turn_attaches_leading_cjk_sentence_stops(self):
+        for first, second, separator in (
+            ("会议推迟了", "！请大家周五再来。", ""),
+            ("姓は葛\U000e0100", "？読みを教えてください。", ""),
+            ("必要なのはPDF", "。", ""),
+            ("Meeting", "starts now.", " "),
+        ):
+            with self.subTest(first=first, second=second):
+                rows = [self.row("a", 100, 1000, first), self.row("b", 1100, 1800, second)]
+                self.assertEqual(group_turns(rows), [
+                    dict(start_ms=100, end_ms=1800, speaker_id="self",
+                         text=first + separator + second, segment_ids=["a", "b"]),
+                ])
+
     def test_join_turn_fragments_after_han_variation_selectors(self):
         for first, second, separator in (
             ('葛', '飾です', ''),
