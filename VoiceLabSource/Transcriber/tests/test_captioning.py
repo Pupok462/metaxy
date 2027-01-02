@@ -49,6 +49,60 @@ class CaptionTests(unittest.TestCase):
     def test_punctuation_only_has_no_measured_timing(self):
         self.assertIsNone(cap.match_words("「」", [word("「」", 200, 400)], 0, 1000))
 
+    def test_measured_cjk_sentences_start_in_separate_caption_cues(self):
+        for locale, first, second in (
+            ("ja", "了解。", "次へ。"),
+            ("ja", "了解｡", "次へ。"),
+            ("zh", "确认？", "继续。"),
+            ("zh", "确认！", "继续。"),
+            ("en", "Okay.", "Next."),
+        ):
+            with self.subTest(locale=locale, first=first), tempfile.TemporaryDirectory() as directory:
+                text = (" " if locale == "en" else "").join((first, second))
+                expected = [(700, 1200, first), (1300, 1800, second)]
+                tokens = []
+                highlights = []
+                for start, end, sentence in expected:
+                    if locale == "en":
+                        tokens.append(word(sentence, start, end))
+                        highlights.append((start, end, sentence))
+                    else:
+                        middle = start + 200
+                        tokens.extend((word(sentence[0], start, middle),
+                                       word(sentence[1], middle, end),
+                                       word(sentence[2], end, end)))
+                        highlights.extend(((start, middle, sentence), (middle, end, sentence)))
+                response = stt.normalize({"segments": [{
+                    "text": text, "start": 0, "end": 3,
+                    "words": [{"word": token["text"], "start": token["start_ms"] / 1000,
+                               "end": token["end_ms"] / 1000} for token in tokens],
+                }]}, 3, "synthetic", locale)
+                words = [word(w["text"], round(w["start"] * 1000), round(w["end"] * 1000))
+                         for w in response["segments"][0]["words"]]
+                ass_file, report = fm.write_captions(
+                    Path(directory), [segment(text, words, 3000)], locale, (1920, 1080), True, [])
+                for extension, separator in ((".srt", ","), (".vtt", ".")):
+                    with self.subTest(format=extension):
+                        rows = re.findall(r"^([\d:.,]+) --> ([\d:.,]+)\n(.+)$",
+                                          ass_file.with_suffix(extension).read_text(), re.MULTILINE)
+                        self.assertEqual(rows, [(fm._stamp(a, separator), fm._stamp(b, separator), caption)
+                                                for a, b, caption in expected])
+                with self.subTest(format=".ass"):
+                    events = [line.split(",", 9) for line in ass_file.read_text().splitlines()
+                              if line.startswith("Dialogue:")]
+                    rows = [(fields[1], fields[2], re.sub(r"\{[^}]*\}", "", fields[9])) for fields in events]
+                    self.assertEqual(rows, [(cap._stamp(a), cap._stamp(b), caption)
+                                            for a, b, caption in highlights])
+                self.assertEqual(report["measured_words"], len(highlights))
+                self.assertEqual(report["estimated_words"], 0)
+
+    def test_estimated_cjk_captions_keep_existing_grouping(self):
+        text = "「はい。 」次"
+        phrases, report = cap.make_phrases([{"text": text, "start_ms": 700, "end_ms": 1800}])
+        self.assertEqual([(p["start_ms"], p["end_ms"], cap.plain_text(p)) for p in phrases],
+                         [(700, 1800, text)])
+        self.assertEqual(report, {"measured_words": 0, "estimated_words": 6})
+
     def test_changed_text_invalid_or_coarse_clocks_are_not_word_evidence(self):
         for words in ([word("другое", 0, 1000)], [word("Привет мир", 0, 1000)],
                       [word("Привет", 0, 600), word("мир", 500, 1000)],

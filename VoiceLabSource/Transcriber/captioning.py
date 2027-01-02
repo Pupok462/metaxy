@@ -191,6 +191,7 @@ def make_phrases(segments, width=1080, height=1920):
             if group and (len(group) >= MAX_WORDS or word["end_ms"] - group[0]["start_ms"] > MAX_PHRASE_MS
                           or word["start_ms"] - group[-1]["end_ms"] >= PAUSE_MS
                           or re.search(r"[.!?…]$", group[-1]["text"])
+                          or (measured and re.search(r"[。｡！？]$", group[-1]["text"]))
                           or line_break(group + [word], budget) == -1):
                 groups.append(group)
                 group = []
