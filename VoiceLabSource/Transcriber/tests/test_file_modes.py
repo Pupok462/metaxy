@@ -659,6 +659,55 @@ class RunTests(unittest.TestCase):
         produced = self.run_job()
         self.assertIn("Клип · субтитры en.mp4", produced)
 
+    def _assert_embedded_caption(self, video, text):
+        packets = subprocess.check_output(
+            [fm._ffmpeg(), "-nostdin", "-v", "error", "-i", str(video), "-map", "0:s:0",
+             "-c:s", "copy", "-f", "data", "-"],
+        )
+        expected = text.encode("utf-8")
+        # A leading gap sample has zero length. The only other sample must be
+        # the complete literal cue, with no formatting boxes after its text.
+        self.assertEqual(packets.removeprefix(b"\x00\x00"), len(expected).to_bytes(2, "big") + expected)
+
+    def test_selectable_mp4_subtitles_preserve_literal_angle_brackets(self):
+        caption = "Type <b> &lt; </b>."
+        transcript_path = self.root / "transcript.json"
+        transcript = json.loads(transcript_path.read_bytes())
+        transcript["segments"] = [dict(transcript["segments"][0], text=caption)]
+        transcript_path.write_text(json.dumps(transcript), encoding="utf-8")
+        self.job(modes=["subtitles"], subtitles={"language": "source"})
+
+        video_name = "Клип · субтитры ru.mp4"
+        self.assertCountEqual(self.run_job(), ["Субтитры.ru.srt", "Субтитры.ru.vtt", video_name])
+        materials = self.root / "Материалы"
+        self.assertIn(caption, (materials / "Субтитры.ru.srt").read_text(encoding="utf-8"))
+        self.assertIn("Type &lt;b&gt; &amp;lt; &lt;/b&gt;.",
+                      (materials / "Субтитры.ru.vtt").read_text(encoding="utf-8"))
+        self._assert_embedded_caption(materials / video_name, caption)
+
+    def test_selectable_mp4_subtitles_preserve_literal_ass_syntax_and_line_breaks(self):
+        source = self.root / "caption.srt"
+        target = self.root / "captioned.mp4"
+        captions = (r"Keep {name}, C:\dir, {\b1}, \N & >." + "\nSecond line",
+                    "foo {\nbar", "foo {\nbar}", "foo \\\nbar")
+        for caption in captions:
+            with self.subTest(caption=caption):
+                contents = f"1\n00:00:00,107 --> 00:00:01,913\n{caption}\n"
+                source.write_text(contents, encoding="utf-8")
+                fm.mux_subtitles(self.root / "original.mp4", source, target, "en", burn=False)
+                self._assert_embedded_caption(target, caption)
+                self.assertEqual(source.read_bytes(), contents.encode("utf-8"))
+
+        contents = ("1\n00:00:00,107 --> 00:00:00,900\nfoo {\n\n"
+                    "2\n00:00:00,900 --> 00:00:01,913\nbar}\n")
+        source.write_bytes(contents.encode("utf-8"))
+        fm.mux_subtitles(self.root / "original.mp4", source, target, "en", burn=False)
+        captions = subprocess.check_output(
+            [fm._ffmpeg(), "-nostdin", "-v", "error", "-i", str(target), "-map", "0:s:0", "-f", "srt", "-"],
+        )
+        self.assertEqual(captions.decode("utf-8").strip(), contents.strip())
+        self.assertEqual(source.read_bytes(), contents.encode("utf-8"))
+
     def test_manual_import_subtitles_use_selected_source_language(self):
         manifest_path = self.root / "manifest.json"
         manifest = json.loads(manifest_path.read_bytes())
