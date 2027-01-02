@@ -63,8 +63,10 @@ def _archive_call_summary(materials):
         return
     archive.mkdir(exist_ok=True, mode=0o700)
     target = archive / ("Итоги и речь-" + digest + ".md")
+    if target.is_symlink():
+        return
     if target.exists():
-        if target.is_symlink() or target.read_bytes() != data:
+        if target.read_bytes() != data:
             return
     else:
         _write(target, data)
