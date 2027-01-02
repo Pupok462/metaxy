@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import unicodedata
 import urllib.request
 import uuid
 import wave
@@ -319,7 +320,24 @@ TRANSLATION_SCHEMA = {"type": "object", "additionalProperties": False, "required
             "source": {"type": "string", "minLength": 1}, "translation": {"type": "string", "minLength": 1}}}}}}
 
 
-def translation_text(text, source):
+def _uses_unspaced_translation(target_language):
+    return target_language.split("-", 1)[0] in ("ja", "zh")
+
+
+CJK_TRANSLATION_EDGES = (
+    "、。，！？：；｡､「」『』（）《》〈〉【】〔〕〖〗〘〙〚〛［］｛｝・･…‥—―〜～“”‘’"
+    "〇〆々〻ゝゞヽヾーｰ\u3099\u309a\uff9e\uff9f"
+)
+
+
+def _is_unspaced_translation_edge(character):
+    return character in CJK_TRANSLATION_EDGES or unicodedata.name(character, "").startswith((
+        "CJK UNIFIED IDEOGRAPH-", "CJK COMPATIBILITY IDEOGRAPH-", "HIRAGANA LETTER ",
+        "KATAKANA LETTER ", "HALFWIDTH KATAKANA LETTER ",
+    ))
+
+
+def translation_text(text, source, *, target_language=""):
     """Reject uncovered source fragments before accepting or caching a translation."""
     value = json.loads(_strip_fence(text))
     if not isinstance(value, dict) or not isinstance(value.get("parts"), list) or not value["parts"]:
@@ -332,7 +350,15 @@ def translation_text(text, source):
     compact = lambda s: re.sub(r"\s+", "", s)
     if compact("".join(p["source"] for p in parts)) != compact(source):
         raise ValueError("source fragments must cover the entire input verbatim, in order")
-    return " ".join(p["translation"].strip() for p in parts)
+    translated = [part["translation"].strip() for part in parts]
+    if not _uses_unspaced_translation(target_language):
+        return " ".join(translated)
+    joined = [translated[0]]
+    for left, right in zip(translated, translated[1:]):
+        if not (_is_unspaced_translation_edge(left[-1]) and _is_unspaced_translation_edge(right[0])):
+            joined.append(" ")
+        joined.append(right)
+    return "".join(joined)
 
 
 async def translate_in_order(cues, job, backend, credentials, emit, translate, cache):
@@ -363,7 +389,8 @@ async def translate_in_order(cues, job, backend, credentials, emit, translate, c
 
 async def translate_cues(cues, job, backend_dict, credentials=None, emit=lambda *_: None):
     from llm_backends import BackendClient, BackendConfig, BackendError
-    language = LANGUAGE_NAMES.get(job["target_language"].split("-")[0], job["target_language"])
+    target_language = job["target_language"]
+    language = LANGUAGE_NAMES.get(target_language.split("-")[0], target_language)
     try:
         client = BackendClient(BackendConfig.from_dict(backend_dict), credentials)
     except BackendError:
@@ -373,13 +400,13 @@ async def translate_cues(cues, job, backend_dict, credentials=None, emit=lambda 
     # on small local models that lose opening clauses in a nested batch response.
     for index, cue in enumerate(cues):
         def validate(text):
-            translation_text(text, cue["text"])
+            translation_text(text, cue["text"], target_language=target_language)
         prompt = PROMPT.format(language=language, speech=cue["text"])
         try:
             answer = await client.generate(prompt, json_output=True, validate=validate, json_schema=TRANSLATION_SCHEMA)
         except BackendError as exc:
             raise FileModeError(_backend_message(exc.code)) from None
-        result[cue["id"]] = translation_text(answer.text, cue["text"])
+        result[cue["id"]] = translation_text(answer.text, cue["text"], target_language=target_language)
         emit("file:translate", (index + 1) / len(cues))
     return result
 
@@ -969,8 +996,12 @@ def run(folder, *, processor_config=None, emit=lambda stage, fraction: None, cre
             if job["translation"]["provider"] == "none":
                 raise FileModeError("Для перевода выбери способ перевода.")
             backend = translation_backend(job, processor_config)
-            key = _sha(json.dumps({"cues": cues, "backend": {k: v for k, v in backend.items() if k != "credential_env"},
-                                   "target": target, "prompt": PROMPT}, sort_keys=True, ensure_ascii=False).encode())
+            cache_inputs = {"cues": cues, "backend": {k: v for k, v in backend.items() if k != "credential_env"},
+                            "target": target, "prompt": PROMPT}
+            if _uses_unspaced_translation(target):
+                # Old full and partial caches only contain the already-joined text.
+                cache_inputs["join_revision"] = 1
+            key = _sha(json.dumps(cache_inputs, sort_keys=True, ensure_ascii=False).encode())
             cache = work_root / f"translation-{key[:24]}.json"
             if cache.is_file() and not cache.is_symlink():
                 try:
