@@ -824,7 +824,7 @@ def mix_dub(original, dub_wav, target, original_volume, video, *, offset_ms=0):
 def _iso639_2(code):
     return {"ru": "rus", "en": "eng", "de": "ger", "fr": "fre", "es": "spa", "it": "ita", "pt": "por",
             "zh": "chi", "ja": "jpn", "ko": "kor", "uk": "ukr", "tr": "tur", "pl": "pol",
-            "th": "tha", "vi": "vie", "id": "ind"}.get(code.split("-")[0], "und")
+            "th": "tha", "vi": "vie", "id": "ind", "hi": "hin"}.get(code.split("-")[0], "und")
 
 
 # --------------------------------------------------------------------- run
