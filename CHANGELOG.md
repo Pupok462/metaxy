@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Respect speech pauses after quoted Japanese and Chinese sentence endings in subtitle exports.
 - Split measured Japanese and Chinese captions at sentence-ending punctuation.
 - Keep measured subtitle timing when speech starts with a quotation mark or dialogue dash.
 - Preserve subtitle timing when recognition returns overlapping fragments of the same speaker.

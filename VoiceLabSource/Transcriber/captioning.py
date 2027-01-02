@@ -15,6 +15,7 @@ MAX_WORDS = 6
 MAX_PHRASE_MS = 2600
 PAUSE_MS = 450
 KANA_VOICING_MARKS = "\u3099\u309a"
+QUOTED_CJK_SENTENCE_END = re.compile(r"[。｡！？][」』”’]+$")
 HAN_OR_KANA_BOUNDARY = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]{2}")
 
 
@@ -184,7 +185,8 @@ def make_phrases(segments, width=1080, height=1920):
         words = match_words(segment["text"], segment.get("words"), segment["start_ms"], segment["end_ms"],
                             include_separators=True)
         measured = words is not None
-        words = words or estimated_words(segment["text"], segment.get("spans") or [(segment["start_ms"], segment["end_ms"])])
+        spans = segment.get("spans") or []
+        words = words or estimated_words(segment["text"], spans or [(segment["start_ms"], segment["end_ms"])])
         counts["measured_words" if measured else "estimated_words"] += len(words)
         groups, group = [], []
         for word in words:
@@ -192,6 +194,9 @@ def make_phrases(segments, width=1080, height=1920):
                           or word["start_ms"] - group[-1]["end_ms"] >= PAUSE_MS
                           or re.search(r"[.!?…]$", group[-1]["text"])
                           or (measured and re.search(r"[。｡！？]$", group[-1]["text"]))
+                          or (measured and QUOTED_CJK_SENTENCE_END.search(group[-1]["text"])
+                              and any(group[-1]["end_ms"] <= left_end < right_start <= word["start_ms"]
+                                      for (_, left_end), (right_start, _) in zip(spans, spans[1:])))
                           or line_break(group + [word], budget) == -1):
                 groups.append(group)
                 group = []

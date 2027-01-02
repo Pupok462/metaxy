@@ -96,6 +96,54 @@ class CaptionTests(unittest.TestCase):
                 self.assertEqual(report["measured_words"], len(highlights))
                 self.assertEqual(report["estimated_words"], 0)
 
+    def test_measured_cjk_sentences_split_after_closing_quotes(self):
+        for locale, first, second, spoken in (
+            ("ja", "「了解。」", "次へ。", "了解次へ"),
+            ("zh", "“确认？”", "继续。", "确认继续"),
+            ("ja", "「『了解！』」", "次へ。", "了解次へ"),
+        ):
+            with self.subTest(text=first + second), tempfile.TemporaryDirectory() as directory:
+                times = [(700, 900), (900, 1200), (1300, 1500), (1500, 1800)]
+                words = [word(letter, *timing) for letter, timing in zip(spoken, times)]
+                source = dict(segment(first + second, words, 3000),
+                              spans=[(700, 1200), (1300, 1800)])
+                ass_file, report = fm.write_captions(
+                    Path(directory), [source], locale, (1920, 1080), True, [])
+
+                self.assertEqual(ass_file.with_suffix(".srt").read_text(),
+                                 f"1\n00:00:00,700 --> 00:00:01,200\n{first}\n\n"
+                                 f"2\n00:00:01,300 --> 00:00:01,800\n{second}\n")
+                self.assertEqual(ass_file.with_suffix(".vtt").read_text(),
+                                 f"WEBVTT\n\n00:00:00.700 --> 00:00:01.200\n{first}\n\n"
+                                 f"00:00:01.300 --> 00:00:01.800\n{second}\n")
+                events = [line.split(",", 9) for line in ass_file.read_text().splitlines()
+                          if line.startswith("Dialogue:")]
+                self.assertEqual([(fields[1], fields[2], re.sub(r"\{[^}]*\}", "", fields[9]))
+                                  for fields in events],
+                                 [("0:00:00.70", "0:00:00.90", first),
+                                  ("0:00:00.90", "0:00:01.20", first),
+                                  ("0:00:01.30", "0:00:01.50", second),
+                                  ("0:00:01.50", "0:00:01.80", second)])
+                self.assertEqual(report["measured_words"], 4)
+                self.assertEqual(report["estimated_words"], 0)
+
+    def test_measured_cjk_quote_break_requires_a_sentence_stop_and_a_speech_gap(self):
+        words = [word("は", 700, 900), word("い", 900, 1200), word("と", 1300, 1450),
+                 word("言", 1450, 1600), word("う", 1600, 1800)]
+        for quote, spans, expected in (
+            ("「はい。」", [], [(700, 1800, "「はい。」と言う。")]),
+            ("「はい。」", [(700, 1800)], [(700, 1800, "「はい。」と言う。")]),
+            ("「はい。」", [(700, 1250), (1250, 1800)], [(700, 1800, "「はい。」と言う。")]),
+            ("「はい。」", [(700, 1190), (1300, 1800)], [(700, 1800, "「はい。」と言う。")]),
+            ("「はい」", [(700, 1200), (1300, 1800)], [(700, 1800, "「はい」と言う。")]),
+            ("「はい。」", [(700, 1200), (1300, 1800)], [(700, 1200, "「はい。」"), (1300, 1800, "と言う。")]),
+        ):
+            with self.subTest(quote=quote, spans=spans):
+                source = dict(segment(quote + "と言う。", words, 3000), spans=spans)
+                phrases, report = cap.make_phrases([source], 1920, 1080)
+                self.assertEqual([(p["start_ms"], p["end_ms"], cap.plain_text(p)) for p in phrases], expected)
+                self.assertEqual(report, {"measured_words": 5, "estimated_words": 0})
+
     def test_estimated_cjk_captions_keep_existing_grouping(self):
         text = "「はい。 」次"
         phrases, report = cap.make_phrases([{"text": text, "start_ms": 700, "end_ms": 1800}])
