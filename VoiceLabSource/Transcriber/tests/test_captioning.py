@@ -96,6 +96,48 @@ class CaptionTests(unittest.TestCase):
                 self.assertEqual(report["measured_words"], len(highlights))
                 self.assertEqual(report["estimated_words"], 0)
 
+    def test_measured_cjk_opening_quotes_stay_with_following_caption(self):
+        for first, boundary, second, next_start in (
+            ("了解。", "", "「次へ」", 750),
+            ("了解。", "", "「次へ」", 1400),
+            ("了解。", " ", "『「次へ」』", 750),
+        ):
+            with self.subTest(text=first + boundary + second, next_start=next_start), tempfile.TemporaryDirectory() as directory:
+                words = [word("了", 100, 400), word("解", 400, 700),
+                         word("次", next_start, next_start + 350), word("へ", next_start + 350, next_start + 600)]
+                source = segment(first + boundary + second, words)
+                expected = [(100, 700, first), (next_start, next_start + 600, second)]
+                ass_file, report = fm.write_captions(Path(directory), [source], "ja", (1920, 1080), True, [])
+
+                for extension, separator in ((".srt", ","), (".vtt", ".")):
+                    with self.subTest(format=extension):
+                        rows = re.findall(r"^([\d:.,]+) --> ([\d:.,]+)\n(.+)$",
+                                          ass_file.with_suffix(extension).read_text(), re.MULTILINE)
+                        self.assertEqual(rows, [(fm._stamp(a, separator), fm._stamp(b, separator), caption)
+                                                for a, b, caption in expected])
+                with self.subTest(format=".ass"):
+                    events = [line.split(",", 9) for line in ass_file.read_text().splitlines()
+                              if line.startswith("Dialogue:")]
+                    rows = [(fields[1], fields[2], re.sub(r"\{[^}]*\}", "", fields[9])) for fields in events]
+                    self.assertEqual(rows, [(cap._stamp(a), cap._stamp(b), caption) for a, b, caption in
+                                            [(100, 400, first), (400, 700, first),
+                                             (next_start, next_start + 350, second),
+                                             (next_start + 350, next_start + 600, second)]])
+                self.assertEqual(report["measured_words"], 4)
+                self.assertEqual(report["estimated_words"], 0)
+
+    def test_measured_cjk_opening_quote_spacing_within_a_caption(self):
+        text = "確認 「 次へ」"
+        words = [word("確", 100, 400), word("認", 400, 700),
+                 word("次", 750, 1100), word("へ", 1100, 1350)]
+        phrases, report = cap.make_phrases([segment(text, words)], 1920, 1080)
+        self.assertEqual([(p["start_ms"], p["end_ms"], cap.plain_text(p)) for p in phrases], [(100, 1350, text)])
+        self.assertEqual(report, {"measured_words": 4, "estimated_words": 0})
+        self.assertEqual(cap.match_words(text, words, 0, 4000),
+                         [words[0], word("認 「", 400, 700), words[2], word("へ 」", 1100, 1350)])
+        phrases, _ = cap.make_phrases([segment("確認「", words[:2])], 1920, 1080)
+        self.assertEqual([cap.plain_text(p) for p in phrases], ["確認「"])
+
     def test_measured_cjk_sentences_split_after_closing_quotes(self):
         for locale, first, second, spoken in (
             ("ja", "「了解。」", "次へ。", "了解次へ"),
