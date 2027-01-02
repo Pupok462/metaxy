@@ -72,6 +72,8 @@ class CaptionTests(unittest.TestCase):
         decomposed_kana = "\u304b\u3099"
         cases = (
             (decomposed_kana, [word(decomposed_kana, 100, 400)]),
+            (decomposed_kana, [word("\u304c", 100, 400)]),
+            (decomposed_kana, [word("\u304b", 100, 400), word("\u3099", 400, 400)]),
             ("Cafe\u0301", [word("Cafe", 100, 400), word("\u0301", 400, 400)]),
             ("Cafe!\u0301", [word("Cafe!", 100, 400)]),
         )
@@ -79,7 +81,6 @@ class CaptionTests(unittest.TestCase):
             with self.subTest(display=ascii(display)):
                 self.assertEqual(cap.match_words(display, words, 0, 1000, include_separators=True),
                                  [dict(word(display, 100, 400), separator="")])
-        self.assertIsNone(cap.match_words(decomposed_kana, [word("\u304c", 100, 400)], 0, 1000))
 
     def test_phrases_follow_words_and_leave_long_silence_empty(self):
         words = [word("Привет", 100, 350), word("мир", 400, 700), word("снова", 3000, 3400)]
@@ -136,6 +137,34 @@ class CaptionTests(unittest.TestCase):
                     self.assertEqual(set(events), {expected.replace("\n", r"\N")})
                     for line in expected.splitlines():
                         self.assertLessEqual(cap.advance(line) * cap.font_size(*size), size[0] * .86)
+
+    def test_caption_exports_keep_kana_voicing_marks_attached(self):
+        for prefix, voiced_kana, suffix in (
+            ("これはいい", "こ\u3099", "はんです"),
+            ("これはやき", "ハ\u309a", "ンです"),
+        ):
+            first = prefix + voiced_kana
+            text = first + suffix
+            with self.subTest(kana=ascii(voiced_kana)), tempfile.TemporaryDirectory() as directory:
+                ass_file, report = fm.write_captions(
+                    Path(directory), [segment(text, end=2000)], "ja", (1920, 1080), True, [])
+                self.assertEqual(report["phrases"], 2)
+
+                for extension in (".srt", ".vtt"):
+                    with self.subTest(format=extension):
+                        lines = ass_file.with_suffix(extension).read_text(encoding="utf-8").splitlines()
+                        dialogue = [line for line in lines if line and not line.isascii()]
+                        self.assertEqual(dialogue, [first, suffix])
+
+                with self.subTest(format=".ass"):
+                    events = [line.split(",", 9)[9] for line in ass_file.read_text(encoding="utf-8").splitlines()
+                              if line.startswith("Dialogue:")]
+                    self.assertTrue(any(voiced_kana in event for event in events))
+                    self.assertFalse(any(re.search(r"(?:\}|\\N)[\u3099\u309a]", event) for event in events))
+                    self.assertEqual({re.sub(r"\{[^}]*\}", "", event) for event in events}, {first, suffix})
+
+                with self.subTest(layout="width"):
+                    self.assertEqual(cap.advance(voiced_kana), cap.advance(voiced_kana[0]))
 
     def test_caption_exports_follow_phrase_times_across_segments(self):
         first = segment("Первая. Последняя", [word("Первая.", 0, 400), word("Последняя", 1700, 2200)], 2200)
