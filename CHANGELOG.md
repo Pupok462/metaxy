@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Avoid inserting spaces after Han variation sequences when joining transcript and source subtitle fragments.
 - Keep Han variation selectors attached to their characters in timed subtitle exports.
 - Split long Japanese and Chinese file cues at commas before supplementary Han characters.
 - Respect sentence breaks before supplementary Han characters when timing file translations.
