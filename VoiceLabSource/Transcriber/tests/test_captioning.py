@@ -322,6 +322,35 @@ class CaptionTests(unittest.TestCase):
                     for line in expected.splitlines():
                         self.assertLessEqual(cap.advance(line) * cap.font_size(*size), size[0] * .86)
 
+    def test_caption_exports_keep_han_variation_selectors_attached(self):
+        for variant in ("葛", "葛\ufe00", "葛\U000e0100", "\U00020bb7\U000e0100"):
+            first = "こちらでは" + variant
+            second = "さんを待つ"
+            with self.subTest(variant=ascii(variant)), tempfile.TemporaryDirectory() as directory:
+                ass_file, report = fm.write_captions(
+                    Path(directory), [segment(first + second, end=2200)], "ja", (1920, 1080), True, [])
+                for extension, separator in ((".srt", ","), (".vtt", ".")):
+                    with self.subTest(format=extension):
+                        rows = re.findall(r"^([\d:.,]+) --> ([\d:.,]+)\n(.+)$",
+                                          ass_file.with_suffix(extension).read_text(), re.MULTILINE)
+                        self.assertEqual(rows, [
+                            (fm._stamp(0, separator), fm._stamp(1200, separator), first),
+                            (fm._stamp(1200, separator), fm._stamp(2200, separator), second),
+                        ])
+
+                with self.subTest(format=".ass"):
+                    events = [line.split(",", 9)[9] for line in ass_file.read_text().splitlines()
+                              if line.startswith("Dialogue:")]
+                    plain_events = [re.sub(r"\{[^}]*\}", "", event) for event in events]
+                    self.assertEqual(set(plain_events), {first, second})
+                    for event, plain in zip(events, plain_events):
+                        if plain == first:
+                            self.assertIn(variant, event)
+
+                with self.subTest(timing="estimated"):
+                    self.assertEqual(report["estimated_words"], 11)
+                    self.assertEqual(report["measured_words"], 0)
+
     def test_caption_exports_keep_kana_voicing_marks_attached(self):
         for prefix, voiced_kana, suffix in (
             ("これはいい", "こ\u3099", "はんです"),
