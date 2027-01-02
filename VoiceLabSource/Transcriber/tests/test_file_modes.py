@@ -7,11 +7,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import wave
 
 import file_modes as fm
+from llm_backends import BackendClient
 
 
 def require_ffmpeg(test):
@@ -336,6 +338,23 @@ class TranslationContractTests(unittest.TestCase):
         self.assertEqual(fm.translation_text(json.dumps(answer), self.source),
                          "Dictation check. Tomorrow we'll discuss the plan.")
 
+    def test_translation_keeps_mixed_script_and_internal_spaces(self):
+        parts = [{"source": "First", "translation": "読み方 A B は、"},
+                 {"source": " and second.", "translation": "Metaxy"}]
+        answer = json.dumps({"parts": parts})
+        self.assertEqual(fm.translation_text(answer, "First and second.", target_language="ja"),
+                         "読み方 A B は、 Metaxy")
+        with self.assertRaises(ValueError):
+            fm.translation_text(answer, "First and third.", target_language="ja")
+
+    def test_translation_joins_decomposed_kana_and_supplementary_han(self):
+        for language, first, second in (("ja", "カ\u3099", "ラス"), ("ja", "ｶﾞ", "ﾗｽ"), ("zh", "𠮷", "地")):
+            with self.subTest(language=language, first=first):
+                answer = json.dumps({"parts": [{"source": "First", "translation": first},
+                                                {"source": " and second.", "translation": second}]})
+                self.assertEqual(fm.translation_text(answer, "First and second.", target_language=language),
+                                 first + second)
+
     def test_rejects_missing_reordered_or_changed_source(self):
         for source in ("Завтра обсудим план.", "Завтра обсудим план. Проверка диктовки.",
                        "Проверка. Завтра обсудим план."):
@@ -454,6 +473,78 @@ class RunTests(unittest.TestCase):
                                  "2\n00:00:02,100 --> 00:00:03,100\nSecond.\n")
                 report = json.loads((materials / ".file-modes.json").read_bytes())
                 self.assertEqual(report["cues"], 2)
+
+    def test_cjk_translation_exports_join_fragments(self):
+        transcript_path = self.root / "transcript.json"
+        transcript = json.loads(transcript_path.read_bytes())
+        materials = self.root / "Материалы"
+        cases = (
+            ("ja", "Everyone,", " good morning.", "皆さん、", "おはよう。"),
+            ("ja", "He said,", ' "Yes."', "彼は、", "「はい」と言った。"),
+            ("ja", 'I read "Kokoro"', " yesterday.", "『こころ』", "を昨日読んだ。"),
+            ("ja", "Maybe...", " later.", "たぶん…", "また今度。"),
+            ("ja", "Yes", ", I can.", "はい", "、できます。"),
+            ("zh-Hans", "Hello everyone,", " good morning.", "大家好，", "早上好。"),
+            ("zh-Hans", "He said:", ' "Yes."', "他说：", "“好的”。"),
+            ("zh-Hans", 'I read "Dream of the Red Chamber"', " yesterday.", "我读了《红楼梦》", "就在昨天。"),
+            ("zh-Hans", "Maybe...", " later.", "也许……", "下次吧。"),
+            ("zh-Hans", "Yes", ", I can.", "好", "，我能。"),
+        )
+        for language, source_first, source_second, first, second in cases:
+            with self.subTest(language=language, first=first, second=second):
+                transcript["segments"] = [{"id": "s1", "speaker_id": "p1", "start_ms": 100, "end_ms": 3100,
+                                           "text": source_first + source_second}]
+                transcript_path.write_text(json.dumps(transcript), encoding="utf-8")
+                self.job(modes=["translate", "subtitles"], target_language=language, subtitles={"language": "target"})
+                answer = json.dumps({"parts": [{"source": source_first, "translation": first},
+                                                {"source": source_second, "translation": second}]})
+
+                async def generate(_client, _prompt, *, validate, **_):
+                    validate(answer)
+                    return SimpleNamespace(text=answer)
+
+                with patch.object(BackendClient, "generate", generate):
+                    fm.run(self.root, processor_config=self._backend_config())
+                self.assertIn(first + second, (materials / f"Перевод.{language}.md").read_text(encoding="utf-8"))
+                srt = (materials / f"Субтитры.{language}.srt").read_text(encoding="utf-8")
+                caption_text = "".join(line for cue in srt.strip().split("\n\n") for line in cue.splitlines()[2:])
+                self.assertEqual(caption_text, first + second)
+
+    def test_translation_cache_revises_cjk_joins_only(self):
+        _, segments, _ = fm.load_segments(self.root)
+        cues = fm.make_cues(segments)
+        cache_root = self.root / "processors" / fm.WORK
+        cache_root.mkdir(parents=True)
+        for language, complete in (("ja", True), ("zh-Hans", False), ("en", True)):
+            with self.subTest(language=language):
+                self.calls.clear()
+                self.job(modes=["translate"], target_language=language)
+                backend = fm.translation_backend(fm.read_job(self.root), self._backend_config())
+                old_inputs = {"cues": cues, "backend": backend, "target": language, "prompt": fm.PROMPT}
+                old_key = fm._sha(json.dumps(old_inputs, sort_keys=True, ensure_ascii=False).encode())[:24]
+                old_cache = cache_root / f"translation-{old_key}.json"
+                old_texts = {cue["id"]: "legacy" for cue in cues}
+                old_cache.with_suffix(".partial").write_text(json.dumps(old_texts), encoding="utf-8")
+                if complete:
+                    old_cache.write_text(json.dumps({"target": language, "texts": old_texts}), encoding="utf-8")
+                existing = set(cache_root.glob("*.json"))
+                self.run_job()
+                translation = self.root / "Материалы" / f"Перевод.{language}.md"
+                if language == "en":
+                    self.assertEqual(self.calls, [])
+                    self.assertIn("legacy", translation.read_text(encoding="utf-8"))
+                    continue
+
+                self.assertEqual(self.calls, ["fake"])
+                self.assertNotIn("legacy", translation.read_text(encoding="utf-8"))
+                current, = set(cache_root.glob("*.json")) - existing
+                texts = json.loads(current.read_bytes())["texts"]
+                checkpoint = {cues[0]["id"]: "saved with current revision"}
+                current.with_suffix(".partial").write_text(json.dumps(checkpoint), encoding="utf-8")
+                current.unlink()
+                self.run_job()
+                self.assertEqual(self.calls, ["fake", "fake"])
+                self.assertEqual(json.loads(current.read_bytes())["texts"], texts | checkpoint)
 
     def test_video_subtitles_and_dub(self):
         self.job(modes=["translate", "subtitles", "dub"], target_language="en", subtitles={"language": "both"})
