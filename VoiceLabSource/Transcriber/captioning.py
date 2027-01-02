@@ -96,6 +96,7 @@ def match_words(text, words, start_ms, end_ms, *, include_separators=False):
             evidence.append((position, position + len(spelling), word["start_ms"], word["end_ms"]))
             position += len(spelling)
     out, position = [], 0
+    prefix = ""
     for (token, separator), spelling in zip(display_tokens, display_spellings):
         length = len(spelling)
         covered = [w for w in evidence if w[0] < position + length and w[1] > position]
@@ -103,14 +104,18 @@ def match_words(text, words, start_ms, end_ms, *, include_separators=False):
         if not covered:
             if out:  # punctuation-only display token
                 out[-1]["text"] += (separator if include_separators else " ") + token
-                continue
-            return None
+            else:
+                prefix += separator + token
+            continue
         a, b = covered[0][2], covered[-1][3]
         if b <= a:
             return None
         # A coarse ASR run covering multiple words is not word evidence.
         if out and a < out[-1]["end_ms"]:
             return None
+        if not out and prefix:
+            token = (prefix + separator + token).lstrip(" ")
+            separator = " " if prefix.startswith(" ") else ""
         out.append({"text": token, "start_ms": a, "end_ms": b})
         if include_separators:
             out[-1]["separator"] = separator
