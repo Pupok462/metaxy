@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tag Hindi subtitles with their language in MP4 exports.
 - Preserve literal text that resembles markup in MP4 subtitle tracks.
 - Use separately installed FFmpeg when importing WebM and other media.
 - Keep subtitles and dubbing synchronized with delayed audio tracks in imported videos.

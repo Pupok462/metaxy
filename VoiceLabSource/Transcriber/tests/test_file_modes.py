@@ -766,7 +766,7 @@ class RunTests(unittest.TestCase):
             self.assertIn("EN Привет.", (materials / target).read_text())
 
     def test_selectable_subtitle_languages_are_tagged_in_mp4(self):
-        for language, code in (("th", "tha"), ("vi", "vie"), ("id", "ind")):
+        for language, code in (("th", "tha"), ("vi", "vie"), ("id", "ind"), ("hi", "hin")):
             with self.subTest(language=language):
                 self.job(modes=["translate", "subtitles"], target_language=language,
                          subtitles={"language": "target"})
